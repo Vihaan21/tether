@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "tether-demo"
+    "default": "tether-30c96",
+    "emulator": "tether-demo"
   }
 }

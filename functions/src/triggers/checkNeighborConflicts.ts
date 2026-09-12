@@ -18,6 +18,7 @@ import { minutesBetween } from "../utils/dateTime";
 import { getRoutingProvider } from "../services/routing/providerFactory";
 import { classifyConflict } from "../services/analysis/conflictAnalysis";
 import { scoreGapFillCandidates } from "../services/analysis/gapFillAnalysis";
+import { populateSuggestionsNearCenter } from "../services/analysis/suggestionsAnalysis";
 import { scoreSunsetCandidates } from "../services/analysis/sunsetAnalysis";
 import { mockSunsetProvider } from "../services/sunset/mockSunsetProvider";
 import {
@@ -471,6 +472,29 @@ export const checkNeighborConflicts = onDocumentWritten(
       }
 
       await writeAnalysis(tripId);
+
+      // A newly-created stop is a new anchor point in the trip — expand
+      // the nearby-suggestions browse list around it too (Section 3's
+      // "based on what the group drags into the plan, figure out what
+      // else is nearby"), not just around the original destination
+      // center. Update-only writes (drag reschedule) don't re-trigger
+      // this — the stop's location didn't change.
+      if (!beforeExists && afterExists) {
+        const newStop = freshSnap.data();
+        if (newStop?.lat != null && newStop?.lng != null) {
+          const prefsSnap = await db().collection(`trips/${tripId}/preferences`).get();
+          const confirmedPreferences = prefsSnap.docs.map(
+            (d) => ({ ...(d.data() as TripPreference), id: d.id }),
+          );
+          await populateSuggestionsNearCenter({
+            tripId,
+            center: { lat: newStop.lat, lng: newStop.lng },
+            sourceStopId: stopId,
+            confirmedPreferences,
+            budgetPerPerson: trip.settings?.budgetPerPerson ?? null,
+          });
+        }
+      }
     } catch (err) {
       logger.error("checkNeighborConflicts: analysis pipeline failed", {
         tripId,

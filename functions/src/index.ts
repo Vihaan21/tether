@@ -23,3 +23,16 @@ export { onRecommendationAccepted } from "./triggers/generateGapFillRecommendati
 // Decision-poll lifecycle (12.4): creation on a detected transport split,
 // and majority/tie-break resolution as votes come in.
 export { createDecisionPoll, resolvePollOnVote } from "./triggers/createDecisionPoll";
+
+// Membership: clients cannot write `members`; two real accounts join via this.
+export { joinTrip } from "./triggers/joinTrip";
+export { createTrip } from "./triggers/createTrip";
+
+// Nearby-suggestions pipeline: populate a browsable "things to do near the
+// destination" list once the trip's location is known, and materialize a
+// real stop once a member drags one into a day.
+export { ensureTripSuggestions, onSuggestionAddedToPlan } from "./triggers/tripSuggestions";
+
+// TEMPORARY — one-off admin seeding endpoint, deployed and invoked once
+// then torn down. Do not leave this exported long-term.
+export { seedDemoTripOnce } from "./seed/seedDemoTripOnce";

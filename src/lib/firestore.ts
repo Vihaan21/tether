@@ -37,6 +37,7 @@ import type {
   TripStop,
   TripConflict,
   TripRecommendation,
+  TripSuggestion,
   TripAnalysis,
 } from "../types/trip";
 
@@ -82,6 +83,7 @@ const recommendationConverter = makeConverter<TripRecommendation>(["createdAt", 
   keyof TripRecommendation
 >);
 const analysisConverter = makeConverter<TripAnalysis>(["updatedAt"]);
+const suggestionConverter = makeConverter<TripSuggestion>(["createdAt", "updatedAt"]);
 
 // ---------------------------------------------------------------------------
 // Collection / document reference helpers
@@ -145,6 +147,15 @@ export const recommendationDoc = (
 ): DocumentReference<TripRecommendation> =>
   doc(db, "trips", tripId, "recommendations", recommendationId).withConverter(recommendationConverter);
 
+export const suggestionsCol = (tripId: string): CollectionReference<TripSuggestion> =>
+  collection(db, "trips", tripId, "suggestions").withConverter(suggestionConverter);
+
+export const suggestionDoc = (
+  tripId: string,
+  suggestionId: string,
+): DocumentReference<TripSuggestion> =>
+  doc(db, "trips", tripId, "suggestions", suggestionId).withConverter(suggestionConverter);
+
 // Single fixed-id "analysis/current" document per Section 9.
 export const analysisDoc = (tripId: string): DocumentReference<TripAnalysis> =>
   doc(db, "trips", tripId, "analysis", "current").withConverter(analysisConverter);
@@ -164,3 +175,6 @@ export const presenceCol = (tripId: string): CollectionReference<DocumentData> =
 
 export const presenceDoc = (tripId: string, uid: string): DocumentReference<DocumentData> =>
   doc(db, "trips", tripId, "presence", uid);
+
+/** Signed-in user profile — display name for member chips. */
+export const userDoc = (uid: string): DocumentReference<DocumentData> => doc(db, "users", uid);

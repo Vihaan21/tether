@@ -1,29 +1,95 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { Sparkles, ShieldCheck } from "lucide-react";
 import { useAuth } from "../lib/auth";
+import { isFirebaseEmulator } from "../lib/firebase";
 import { Button } from "../components/ui/Button";
 import { Avatar } from "../components/ui/Avatar";
 import { DemoModeBadge } from "../components/layout/DemoModeBadge";
 import { isDemoMode } from "../lib/demoMode";
 import { DEMO_MEMBERS, DEMO_MEMBER_NAMES, DEMO_TRIP_ID } from "../data/mockTripData";
 
-// Section 10.1: brand, positioning, Google Sign-In, demo mode, privacy statement.
+const inputClass =
+  "w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:border-primary focus:outline-none";
+
+type Mode = "signup" | "signin";
+
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { signInWithGoogle, continueAsDemoUser } = useAuth();
+  const {
+    user,
+    loading,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    resetPassword,
+    continueAsDemoUser,
+  } = useAuth();
+  const [mode, setMode] = useState<Mode>("signup");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [showMemberPicker, setShowMemberPicker] = useState(false);
-  const [googleError, setGoogleError] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
   const [joiningUid, setJoiningUid] = useState<string | null>(null);
+  const [showResetForm, setShowResetForm] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetStatus, setResetStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [resetError, setResetError] = useState<string | null>(null);
+
+  if (!loading && user) {
+    return <Navigate to="/" replace />;
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    setBusy(true);
+    try {
+      if (mode === "signup") {
+        if (!name.trim()) throw new Error("Add your name so friends can see who you are.");
+        if (password.length < 6) throw new Error("Password needs at least 6 characters.");
+        await signUpWithEmail({ name, email, password });
+      } else {
+        await signInWithEmail(email, password);
+      }
+      navigate("/");
+    } catch (err) {
+      setFormError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleGoogleSignIn() {
-    setGoogleError(null);
+    setFormError(null);
+    setBusy(true);
     try {
       await signInWithGoogle();
-      navigate(`/trip/${DEMO_TRIP_ID}`);
+      navigate("/");
     } catch {
-      setGoogleError("Google sign-in isn't configured for this environment — try demo mode instead.");
+      setFormError(
+        isFirebaseEmulator()
+          ? "Google popup was closed or blocked. Create an email account instead — that works fully on this local demo."
+          : "Google sign-in isn't configured for this project. Create an account with email instead.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setResetError(null);
+    setResetStatus("sending");
+    try {
+      await resetPassword(resetEmail);
+      setResetStatus("sent");
+    } catch (err) {
+      setResetStatus("error");
+      setResetError(friendlyAuthError(err));
     }
   }
 
@@ -65,13 +131,137 @@ export default function LoginPage() {
           </div>
         )}
 
-        {!showMemberPicker ? (
-          <div className="mt-6 flex flex-col gap-2">
-            <Button onClick={() => void handleGoogleSignIn()}>Continue with Google</Button>
-            {googleError && <p className="text-xs text-danger">{googleError}</p>}
-            <Button variant="secondary" onClick={() => setShowMemberPicker(true)}>
-              Try the demo trip
+        {showResetForm ? (
+          <div className="mt-6">
+            <p className="mb-3 text-sm text-text-secondary">
+              Enter your account email and we'll send a link to reset your password.
+            </p>
+            {resetStatus === "sent" ? (
+              <p className="text-sm text-text-primary">
+                If an account exists for <span className="font-medium">{resetEmail}</span>, a reset
+                link is on its way — check your inbox.
+              </p>
+            ) : (
+              <form className="flex flex-col gap-2" onSubmit={(e) => void handleResetPassword(e)}>
+                <input
+                  className={inputClass}
+                  type="email"
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="Email"
+                  autoComplete="email"
+                  required
+                  aria-label="Email"
+                />
+                <Button type="submit" disabled={resetStatus === "sending"}>
+                  {resetStatus === "sending" ? "Sending…" : "Send reset link"}
+                </Button>
+                {resetError && <p className="text-xs text-danger">{resetError}</p>}
+              </form>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowResetForm(false);
+                setResetStatus("idle");
+                setResetError(null);
+              }}
+              className="mt-3 text-xs text-text-muted hover:text-text-secondary"
+            >
+              Back to sign in
+            </button>
+          </div>
+        ) : !showMemberPicker ? (
+          <div className="mt-6">
+            <div className="mb-3 flex gap-2 text-sm">
+              <button
+                type="button"
+                className={mode === "signup" ? "font-medium text-primary" : "text-text-muted"}
+                onClick={() => setMode("signup")}
+              >
+                Create account
+              </button>
+              <span className="text-text-muted">·</span>
+              <button
+                type="button"
+                className={mode === "signin" ? "font-medium text-primary" : "text-text-muted"}
+                onClick={() => setMode("signin")}
+              >
+                Sign in
+              </button>
+            </div>
+
+            <form className="flex flex-col gap-2" onSubmit={(e) => void handleSubmit(e)}>
+              {mode === "signup" && (
+                <input
+                  className={inputClass}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Your name"
+                  autoComplete="name"
+                  aria-label="Your name"
+                />
+              )}
+              <input
+                className={inputClass}
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email"
+                autoComplete="email"
+                required
+                aria-label="Email"
+              />
+              <input
+                className={inputClass}
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Password"
+                autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                required
+                aria-label="Password"
+              />
+              <Button type="submit" disabled={busy}>
+                {busy ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
+              </Button>
+              {mode === "signin" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetEmail(email);
+                    setShowResetForm(true);
+                  }}
+                  className="self-start text-xs text-text-muted hover:text-text-secondary"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </form>
+
+            <Button
+              className="mt-2 w-full"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void handleGoogleSignIn()}
+            >
+              Continue with Google
             </Button>
+            {isFirebaseEmulator() && (
+              <p className="mt-2 text-xs text-text-muted">
+                Local Google sign-in opens the Auth emulator form, not a real Google page. Prefer
+                creating two email accounts in two tabs — that's the real multiplayer path.
+              </p>
+            )}
+            {formError && <p className="mt-2 text-xs text-danger">{formError}</p>}
+
+            <button
+              type="button"
+              onClick={() => setShowMemberPicker(true)}
+              className="mt-4 text-xs text-text-muted hover:text-text-secondary"
+            >
+              Judges: use a seeded demo identity
+            </button>
           </div>
         ) : (
           <div className="mt-6">
@@ -113,4 +303,16 @@ export default function LoginPage() {
       </div>
     </div>
   );
+}
+
+function friendlyAuthError(err: unknown): string {
+  const code = typeof err === "object" && err && "code" in err ? String((err as { code: string }).code) : "";
+  if (code === "auth/email-already-in-use") return "That email already has an account. Sign in instead.";
+  if (code === "auth/invalid-email") return "That email doesn't look valid.";
+  if (code === "auth/weak-password") return "Password needs at least 6 characters.";
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+    return "Email or password is incorrect.";
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return "Could not sign in. Try again.";
 }

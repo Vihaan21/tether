@@ -27,6 +27,13 @@ export type Trip = {
   id: string;
   name: string;
   destination: string;
+  // Best-effort geocode of `destination` (Section 13.2's places-provider
+  // pattern — Google when configured, otherwise falls back to a fixed
+  // demo-safe center so the "nearby suggestions" pipeline never depends on
+  // a live geocoding call succeeding). Null until ensureTripSuggestions
+  // has run once for this trip.
+  destinationLat: number | null;
+  destinationLng: number | null;
   startDate: Date;
   endDate: Date;
   ownerId: string;
@@ -234,6 +241,45 @@ export type TripRecommendation = {
   expiresAt?: Date | null;
   status: "active" | "accepted" | "dismissed";
   planVersion: number;
+};
+
+// ---------------------------------------------------------------------------
+// Nearby suggestions ("things to do near the destination" browse list,
+// distinct from a TripRecommendation — a suggestion is never a forced
+// 1-3-1 decision, it's a standing, dismissable browse list a member can
+// drag into any day. See functions/src/services/analysis/
+// suggestionsAnalysis.ts.)
+// ---------------------------------------------------------------------------
+
+export type TripSuggestion = {
+  id: string;
+  placeId: string;
+  name: string;
+  category: string;
+  lat: number;
+  lng: number;
+  rating: number | null;
+  reviewCount: number | null;
+  estimatedCostPerPerson: number | null;
+  priceLevel: number | null;
+  score: number;
+  providerAttribution: string | null;
+  providerUrl: string | null;
+  // The stop whose proximity surfaced this suggestion, or null for the
+  // initial destination-wide search.
+  sourceStopId: string | null;
+  status: "active" | "added" | "dismissed";
+  // Set by the client alongside status: "added" — which day the member
+  // dropped it on, and (via a time picker at drop time) what start time
+  // they chose for it, as an ISO instant. The server
+  // (onSuggestionAddedToPlan) uses requestedStartTime verbatim when
+  // present; it only falls back to auto-placing the stop (end of the
+  // day's existing stops, or 10am if the day is empty) when it's null.
+  requestedDay: number | null;
+  requestedStartTime: string | null;
+  requestedByUid: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 };
 
 // ---------------------------------------------------------------------------

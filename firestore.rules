@@ -36,10 +36,10 @@ service cloud.firestore {
 
     match /trips/{tripId} {
       allow read: if isTripMember(database, tripId);
-      // Trip creation: the creator must include themselves as a member and owner.
-      allow create: if isSignedIn() &&
-        request.auth.uid in request.resource.data.members &&
-        request.resource.data.ownerId == request.auth.uid;
+      // Trip documents (and their ids) are created only by the createTrip
+      // Cloud Function / seed script (Admin SDK). Clients cannot pick or
+      // collide on an id.
+      allow create: if false;
       // Settings changes (e.g. privacyMode, budget target) — members only,
       // and only the `settings` field itself. `members`/`ownerId`/
       // `activePlanVersion`/`name`/`destination`/dates are never
@@ -125,6 +125,19 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]);
       }
 
+      // --- suggestions (server-populated "nearby things to do" browse
+      // list — see functions/src/services/analysis/suggestionsAnalysis.ts).
+      // Members may only flip status to "added"/"dismissed" and, when
+      // adding, set which day they dropped it on; the server
+      // (onSuggestionAddedToPlan) does the actual stop creation. ---
+      match /suggestions/{suggestionId} {
+        allow read: if isTripMember(database, tripId);
+        allow create, delete: if false;
+        allow update: if isTripMember(database, tripId) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["status", "requestedDay", "requestedStartTime", "requestedByUid", "updatedAt"]);
+      }
+
       // --- analysis (server-owned single doc) ---
       match /analysis/{docId} {
         allow read: if isTripMember(database, tripId);
@@ -154,6 +167,13 @@ service cloud.firestore {
           request.resource.data.keys().hasOnly(["uid", "name", "lastSeenAt"]);
         allow delete: if isTripMember(database, tripId) && uid == request.auth.uid;
       }
+    }
+
+    // Public-ish profiles so member chips can show a name instead of a uid.
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == uid;
+      allow delete: if false;
     }
 
     // Server-managed route cache — never exposed to clients.

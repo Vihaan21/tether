@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { LogOut } from "lucide-react";
 
@@ -10,13 +10,15 @@ import { useTripPolls } from "../hooks/useTripPolls";
 import { useTripStops } from "../hooks/useTripStops";
 import { useTripConflicts } from "../hooks/useTripConflicts";
 import { useTripRecommendations } from "../hooks/useTripRecommendations";
+import { useTripSuggestions } from "../hooks/useTripSuggestions";
 import { useTripAnalysis } from "../hooks/useTripAnalysis";
-import { sendChatMessage } from "../lib/actions";
+import { joinTrip, sendChatMessage, ensureTripSuggestions } from "../lib/actions";
 import { isDemoMode } from "../lib/demoMode";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { usePresence } from "../hooks/usePresence";
 import { useTripPresence } from "../hooks/useTripPresence";
 
+import { TripRail } from "../components/layout/TripRail";
 import { TripHeader } from "../components/layout/TripHeader";
 import { MemberAvatars } from "../components/layout/MemberAvatars";
 import { ConstraintChipList } from "../components/layout/ConstraintChipList";
@@ -56,7 +58,15 @@ export default function TripPage() {
   const { data: stops, loading: stopsLoading } = useTripStops(tripId);
   const { data: conflicts } = useTripConflicts(tripId);
   const { data: recommendations } = useTripRecommendations(tripId);
+  const { data: suggestions, loading: suggestionsLoading } = useTripSuggestions(tripId);
   const { analysis } = useTripAnalysis(tripId);
+  // Kicks off geocoding + the initial nearby-places search the first time
+  // this trip room is opened (see ensureTripSuggestions's own comment) —
+  // safe to fire on every mount since the Cloud Function is idempotent.
+  useEffect(() => {
+    if (!tripId) return;
+    void ensureTripSuggestions(tripId);
+  }, [tripId]);
   // Presence (SPEC.md Section 27.4, Phase 5 stretch #7) — uses user?.uid
   // directly rather than the `currentUid` fallback computed below, since
   // both hooks must be called unconditionally before any early return and
@@ -70,23 +80,51 @@ export default function TripPage() {
   }
 
   if (tripError) {
+    const permissionDenied =
+      "code" in tripError && (tripError as { code?: string }).code === "permission-denied";
     return (
       <div className="flex h-full items-center justify-center p-6">
         <EmptyState
           title="Tether couldn't load this trip"
           description={
-            isOnline
-              ? "There was a problem reaching Firestore. Check that the trip exists and that you're a member, then try again."
-              : "You appear to be offline. Reconnect to the internet and try again."
+            !isOnline
+              ? "You appear to be offline. Reconnect to the internet and try again."
+              : permissionDenied
+                ? "You're signed in, but not on this trip yet. Join it to open the shared room."
+                : "There was a problem reaching Firestore. Check that the trip exists and that you're a member, then try again."
           }
           action={
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover"
-            >
-              Retry
-            </button>
+            <div className="flex flex-wrap justify-center gap-2">
+              {permissionDenied && tripId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void joinTrip(tripId)
+                      .then(() => window.location.reload())
+                      .catch(() => navigate("/"));
+                  }}
+                  className="rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover"
+                >
+                  Join this trip
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-full border border-border px-4 py-1.5 text-sm font-medium text-text-secondary hover:bg-surface-hover"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void signOut().then(() => navigate("/"));
+                }}
+                className="rounded-full border border-border px-4 py-1.5 text-sm font-medium text-text-secondary hover:bg-surface-hover"
+              >
+                Sign out
+              </button>
+            </div>
           }
         />
       </div>
@@ -115,7 +153,9 @@ export default function TripPage() {
   const pendingExtractionCount = messages.filter((m) => m.extractedIntentStatus === "pending").length;
 
   return (
-    <div className="grid h-full grid-cols-[260px_minmax(0,1fr)_320px] gap-3 p-3">
+    <div className="grid h-full grid-cols-[64px_260px_minmax(0,1fr)_320px] gap-3 p-3">
+      <TripRail activeTripId={tripId} />
+
       {/* Left sidebar */}
       <aside className="flex flex-col gap-5 overflow-y-auto rounded-card border border-border bg-surface p-4">
         <div className="flex items-center justify-between gap-2">
@@ -127,8 +167,7 @@ export default function TripPage() {
             aria-label="Sign out"
             title="Sign out"
             onClick={() => {
-              void signOut();
-              navigate("/login");
+              void signOut().then(() => navigate("/"));
             }}
             className="ml-auto text-text-muted hover:text-text-secondary"
           >
@@ -183,6 +222,9 @@ export default function TripPage() {
                 loading={stopsLoading}
                 selectedStopId={selectedStopId}
                 onSelectStop={setSelectedStopId}
+                suggestions={suggestions}
+                suggestionsLoading={suggestionsLoading}
+                currentUid={currentUid}
               />
               <MapPanel
                 stops={stops}

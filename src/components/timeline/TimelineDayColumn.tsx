@@ -12,12 +12,14 @@ export function TimelineDayColumn({
   conflicts,
   selectedStopId,
   onSelectStop,
+  onEditTime,
 }: {
   day: number;
   stops: TripStop[];
   conflicts: TripConflict[];
   selectedStopId: string | null;
   onSelectStop: (stopId: string) => void;
+  onEditTime: (stop: TripStop) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `day-${day}` });
   const stopIds = stops.map((s) => s.id);
@@ -33,8 +35,11 @@ export function TimelineDayColumn({
       <SortableContext items={stopIds} strategy={verticalListSortingStrategy}>
         <div className="flex flex-col gap-1">
           {stops.map((stop, i) => {
+            // Each conflict names an adjacent pair ([prev.id, next.id]) and
+            // explains the gap *arriving at* the later stop — show its
+            // banner once, attached only to that later stop, not to both.
             const affectingConflicts = conflicts.filter(
-              (c) => !c.resolved && c.affectedStopIds.includes(stop.id),
+              (c) => !c.resolved && c.affectedStopIds[c.affectedStopIds.length - 1] === stop.id,
             );
             return (
               <div key={stop.id} className="flex flex-col gap-1">
@@ -49,6 +54,7 @@ export function TimelineDayColumn({
                   hasConflict={affectingConflicts.length > 0}
                   isSelected={stop.id === selectedStopId}
                   onSelect={() => onSelectStop(stop.id)}
+                  onEditTime={() => onEditTime(stop)}
                 />
               </div>
             );

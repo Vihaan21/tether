@@ -1,6 +1,6 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Star, AlertTriangle } from "lucide-react";
+import { GripVertical, Star, AlertTriangle, Clock } from "lucide-react";
 import { Badge } from "../ui/Badge";
 import { formatCurrency, formatTime } from "../../lib/format";
 import type { StopStatus, TripStop } from "../../types/trip";
@@ -24,11 +24,13 @@ export function DraggableStopCard({
   hasConflict,
   isSelected,
   onSelect,
+  onEditTime,
 }: {
   stop: TripStop;
   hasConflict: boolean;
   isSelected: boolean;
   onSelect: () => void;
+  onEditTime: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: stop.id,
@@ -66,8 +68,20 @@ export function DraggableStopCard({
             <Badge tone={STATUS_TONE[stop.status]}>{STATUS_LABEL[stop.status]}</Badge>
           </div>
         </div>
-        <p className="mt-0.5 text-xs text-text-secondary">
-          {formatTime(stop.startTime)} – {formatTime(stop.endTime)}
+        <p className="mt-0.5 flex items-center gap-1 text-xs text-text-secondary">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEditTime();
+            }}
+            aria-label={`Change start time for ${stop.name}`}
+            title="Change start time"
+            className="flex items-center gap-1 rounded text-text-secondary hover:text-primary focus-visible:text-primary"
+          >
+            <Clock size={11} aria-hidden="true" />
+            {formatTime(stop.startTime)} – {formatTime(stop.endTime)}
+          </button>
           {stop.estimatedCostPerPerson != null && (
             <> · {formatCurrency(stop.estimatedCostPerPerson)}/person</>
           )}

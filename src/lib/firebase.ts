@@ -26,8 +26,14 @@ import {
   type Auth,
 } from "firebase/auth";
 import { getFirestore, connectFirestoreEmulator, type Firestore } from "firebase/firestore";
+import { getFunctions, connectFunctionsEmulator, type Functions } from "firebase/functions";
 
 const useEmulators = import.meta.env.VITE_USE_FIREBASE_EMULATOR === "true";
+
+/** True when the client is pointed at the local Auth/Firestore emulators. */
+export function isFirebaseEmulator(): boolean {
+  return useEmulators;
+}
 
 // Firebase emulators only need a stable projectId to namespace data under —
 // it does not need to correspond to a real, deployed project. Default to
@@ -49,6 +55,7 @@ export const firebaseApp: FirebaseApp = getApps().length
 export const auth: Auth = getAuth(firebaseApp);
 export const googleAuthProvider = new GoogleAuthProvider();
 export const db: Firestore = getFirestore(firebaseApp);
+export const functions: Functions = getFunctions(firebaseApp);
 
 // Per-tab (not per-browser) auth persistence. Firebase's default
 // (browserLocalPersistence) shares one signed-in session across every tab
@@ -78,6 +85,11 @@ if (useEmulators && !globalScope.__tetherEmulatorsConnected) {
   }
   try {
     connectAuthEmulator(auth, authEmulatorUrl, { disableWarnings: true });
+  } catch {
+    // Already connected — safe to ignore.
+  }
+  try {
+    connectFunctionsEmulator(functions, "127.0.0.1", 5001);
   } catch {
     // Already connected — safe to ignore.
   }

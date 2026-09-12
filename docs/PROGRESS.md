@@ -1183,4 +1183,23 @@ Follow-up: map canvas now fills the Plan column (`w-full` +
 handler via refs so React Strict Mode remounts don't drop pins. Clicking
 The High Line marker selected the matching timeline card.
 
+---
+
+## 18. Real accounts + join/create trip (dated Sep 12, 2026)
+
+The app was demo-member-only (Alex/Sam picker). That's not a product.
+Added a real user path:
+
+- Email create-account / sign-in, plus Google (emulator Google is still
+  the stub IDP form — email accounts are the local multiplayer path).
+- After auth, `/` is a home screen: your trips, join by id, one-click
+  Join NYC Weekend, create a trip.
+- `joinTrip` callable (Admin SDK) adds the signed-in uid to
+  `trip.members` — clients still cannot write `members` directly.
+- `users/{uid}` profiles so member chips show a real name.
+- Seeded demo identities remain as a judge shortcut, not the main CTA.
+
+Verified: created `vihaan@tether.test`, joined `nyc-weekend`, trip room
+loaded with chat/poll/timeline.
+
 

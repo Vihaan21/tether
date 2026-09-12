@@ -70,6 +70,8 @@ export const mockTrip: Trip = {
   id: DEMO_TRIP_ID,
   name: "NYC Weekend",
   destination: "New York City, NY",
+  destinationLat: 40.7128,
+  destinationLng: -74.006,
   startDate: DAY_1,
   endDate: DAY_2,
   ownerId: DEMO_MEMBERS.alex,

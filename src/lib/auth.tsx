@@ -1,39 +1,34 @@
 /**
- * Auth context — Firebase Google Sign-In with a demo-user fallback.
+ * Auth context — email/password accounts, Google Sign-In, and the seeded
+ * demo-member shortcut. Firestore rules require `request.auth.uid` in
+ * `trip.members`; new accounts join a trip via the `joinTrip` callable
+ * (or create their own). Demo members still sign in to fixed-uid emulator
+ * accounts provisioned by `npm run seed:auth`.
  *
- * Section 6: "A controlled demo-user fallback if live auth setup is
- * unavailable." Firestore security rules require `request.auth.uid` to be
- * in `trip.members` (fixed seed ids like "demo-alex"), so the demo login
- * path must produce a *real* signed-in Firebase Auth user with that exact
- * uid — not a client-only fake identity — for reads/writes to actually
- * pass the rules and sync live to other members.
- *
- * The four demo-member Auth Emulator accounts (uid "demo-alex", etc.,
- * matching trip.members exactly) are provisioned by `npm run seed:auth`
- * (scripts/seedDemoAuthUsers.mjs) using the Admin SDK, which is the only
- * client capable of assigning a caller-chosen uid — the public signUp REST
- * endpoint always assigns a random uid, even against the emulator. This
- * module only ever *signs in* to those pre-provisioned accounts.
- *
- * Auth persistence is set to browserSessionPersistence in
- * src/lib/firebase.ts so each browser tab keeps its own independent signed
- * -in session — this is what lets two windows join the same trip as two
- * different seeded members (Section 4's two-window demo flow).
+ * Persistence is browserSessionPersistence so each tab can be a different
+ * person (Section 4 two-window demo).
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateProfile,
   signOut as firebaseSignOut,
   type AuthError,
+  type User,
 } from "firebase/auth";
+import { setDoc } from "firebase/firestore";
 import { auth, googleAuthProvider } from "./firebase";
+import { userDoc } from "./firestore";
 import { DEMO_MEMBER_NAMES } from "../data/mockTripData";
 
 export type AppUser = {
   uid: string;
   name: string;
+  email: string | null;
   isDemo: boolean;
 };
 
@@ -41,17 +36,47 @@ type AuthContextValue = {
   user: AppUser | null;
   loading: boolean;
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (input: { name: string; email: string; password: string }) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   continueAsDemoUser: (uid: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-// Local-emulator-only credential — never valid against a real project.
 const DEMO_AUTH_PASSWORD = "tether-demo-local-pass";
 
 function demoEmail(uid: string): string {
   return `${uid}@demo.tether.local`;
+}
+
+function toAppUser(firebaseUser: User): AppUser {
+  const demoName = DEMO_MEMBER_NAMES[firebaseUser.uid];
+  return {
+    uid: firebaseUser.uid,
+    name:
+      demoName ??
+      firebaseUser.displayName ??
+      firebaseUser.email?.split("@")[0] ??
+      "Traveler",
+    email: firebaseUser.email,
+    isDemo: Boolean(demoName),
+  };
+}
+
+async function upsertUserProfile(firebaseUser: User, nameOverride?: string): Promise<void> {
+  const name =
+    nameOverride ??
+    DEMO_MEMBER_NAMES[firebaseUser.uid] ??
+    firebaseUser.displayName ??
+    firebaseUser.email?.split("@")[0] ??
+    "Traveler";
+  await setDoc(
+    userDoc(firebaseUser.uid),
+    { uid: firebaseUser.uid, name, email: firebaseUser.email ?? null },
+    { merge: true },
+  );
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -63,12 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       auth,
       (firebaseUser) => {
         if (firebaseUser) {
-          const demoName = DEMO_MEMBER_NAMES[firebaseUser.uid];
-          setUser({
-            uid: firebaseUser.uid,
-            name: demoName ?? firebaseUser.displayName ?? firebaseUser.email ?? "Traveler",
-            isDemo: Boolean(demoName),
-          });
+          setUser(toAppUser(firebaseUser));
+          void upsertUserProfile(firebaseUser);
         } else {
           setUser(null);
         }
@@ -80,7 +101,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   async function signInWithGoogle(): Promise<void> {
-    await signInWithPopup(auth, googleAuthProvider);
+    const cred = await signInWithPopup(auth, googleAuthProvider);
+    await upsertUserProfile(cred.user);
+  }
+
+  async function signInWithEmail(email: string, password: string): Promise<void> {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+  }
+
+  async function signUpWithEmail(input: { name: string; email: string; password: string }): Promise<void> {
+    const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
+    const name = input.name.trim() || "Traveler";
+    await updateProfile(cred.user, { displayName: name });
+    await upsertUserProfile(cred.user, name);
+    setUser({
+      uid: cred.user.uid,
+      name,
+      email: cred.user.email,
+      isDemo: false,
+    });
+  }
+
+  async function resetPassword(email: string): Promise<void> {
+    await sendPasswordResetEmail(auth, email.trim());
   }
 
   async function continueAsDemoUser(uid: string): Promise<void> {
@@ -104,7 +147,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGoogle, continueAsDemoUser, signOut }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        signInWithGoogle,
+        signInWithEmail,
+        signUpWithEmail,
+        resetPassword,
+        continueAsDemoUser,
+        signOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
