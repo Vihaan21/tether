@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Design tokens — docs/SPEC.md Section 11 */
+:root {
+  --bg: #07111f;
+  --surface: #0d1b2a;
+  --surface-hover: #12263a;
+  --surface-elevated: #102235;
+  --border: #1d3850;
+  --text-primary: #f5f9ff;
+  --text-secondary: #a9bed2;
+  --text-muted: #6f89a2;
+  --primary: #4da3ff;
+  --primary-hover: #72b8ff;
+  --primary-strong: #1976d2;
+  --primary-soft: #163a5c;
+  --on-primary: #04101f;
+  --success: #49d18a;
+  --warning: #f6c85f;
+  --danger: #ff6b7a;
+  --danger-soft: #412232;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-family:
+    "Inter",
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}

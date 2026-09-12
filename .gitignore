@@ -1,0 +1,11 @@
+node_modules
+dist
+functions/lib
+.env
+.env.local
+functions/.env
+.firebase
+firebase-debug.log
+firebase-debug.*.log
+.DS_Store
+*.tsbuildinfo
