@@ -1158,4 +1158,29 @@ ordered-stop fallback (no `mapbox-gl` dependency, `VITE_MAPBOX_TOKEN`
 unset). Google's key is used server-side for place search + travel-time
 estimates only (gap-fill, sunset, neighbor conflicts).
 
+---
+
+## 17. Mapbox Plan-tab map (dated Sep 12, 2026)
+
+User supplied a Mapbox public token (`pk.…`). Stored only in gitignored
+client `.env` as `VITE_MAPBOX_TOKEN` (this one *is* allowed to be `VITE_`
+— Mapbox public tokens are designed for the browser). Never copied into
+this file.
+
+- Added `mapbox-gl`. `MapPanel` now mounts `MapboxMap` when the token
+  starts with `pk.`; otherwise the ordered-stop fallback is unchanged.
+- Dark Mapbox style (`dark-v11`), markers colored by
+  confirmed/proposed/suggested/conflict/selected, ordered itinerary
+  polyline, click-marker selects the matching timeline card (SPEC.md
+  Section 10.7). No Mapbox Directions call — routing stays server-side.
+- Vite was restarted so the new env var is in the client bundle.
+
+Verified in-browser: Plan tab exposes Mapbox zoom controls + 6 stop
+markers for the seeded NYC Weekend itinerary.
+
+Follow-up: map canvas now fills the Plan column (`w-full` +
+`minmax(0,1fr)` on the center grid). Markers paint from the map `load`
+handler via refs so React Strict Mode remounts don't drop pins. Clicking
+The High Line marker selected the matching timeline card.
+
 

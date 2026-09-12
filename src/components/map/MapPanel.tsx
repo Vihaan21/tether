@@ -1,5 +1,6 @@
 import { MapPin, AlertTriangle } from "lucide-react";
 import { formatDayLabel, formatTime } from "../../lib/format";
+import { MapboxMap } from "./MapboxMap";
 import type { StopStatus, TripConflict, TripStop } from "../../types/trip";
 
 const STATUS_COLOR: Record<StopStatus, string> = {
@@ -24,14 +25,15 @@ const LEGEND_ITEMS: Array<{ label: string; color: string; kind: "dot" | "ring" }
   { label: "Selected", color: "var(--primary)", kind: "dot" },
 ];
 
+function isMapboxConfigured(): boolean {
+  const token = import.meta.env.VITE_MAPBOX_TOKEN;
+  return Boolean(token && token.startsWith("pk."));
+}
+
 /**
- * Mapbox is not configured for this demo (Section 10.7), so this renders
- * the required fallback: an ordered, clickable list of stops standing in
- * for markers + route line. Selecting an entry highlights the matching
- * timeline card via onSelect. Markers are visually distinguished by
- * status (confirmed/proposed/suggested), plus an added ring treatment for
- * stops with an unresolved conflict and a filled/primary treatment for the
- * currently selected stop, per Section 10.7.
+ * SPEC.md Section 10.7 — live Mapbox map when VITE_MAPBOX_TOKEN is set,
+ * otherwise the ordered-stop fallback. Clicking a marker / row selects
+ * the matching timeline card. Never required for the rest of the demo.
  */
 export function MapPanel({
   stops,
@@ -52,6 +54,58 @@ export function MapPanel({
     );
   }
 
+  if (isMapboxConfigured()) {
+    return (
+      <div className="w-full min-w-0 rounded-card border border-border bg-surface p-3">
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-xs uppercase tracking-wide text-text-muted">Route map</p>
+        </div>
+        <Legend />
+        <MapboxMap
+          stops={stops}
+          conflicts={conflicts}
+          selectedStopId={selectedStopId}
+          onSelect={onSelect}
+        />
+      </div>
+    );
+  }
+
+  return <FallbackRouteList stops={stops} conflicts={conflicts} selectedStopId={selectedStopId} onSelect={onSelect} />;
+}
+
+function Legend() {
+  return (
+    <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 border-b border-border pb-3 text-[11px] text-text-muted">
+      {LEGEND_ITEMS.map((item) => (
+        <span key={item.label} className="flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-block h-2.5 w-2.5 rounded-full"
+            style={
+              item.kind === "ring"
+                ? { border: `2px solid ${item.color}`, backgroundColor: "transparent" }
+                : { backgroundColor: item.color }
+            }
+          />
+          {item.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function FallbackRouteList({
+  stops,
+  conflicts,
+  selectedStopId,
+  onSelect,
+}: {
+  stops: TripStop[];
+  conflicts: TripConflict[];
+  selectedStopId: string | null;
+  onSelect: (stopId: string) => void;
+}) {
   function hasConflict(stopId: string): boolean {
     return conflicts.some((c) => !c.resolved && c.affectedStopIds.includes(stopId));
   }
@@ -62,24 +116,7 @@ export function MapPanel({
         <p className="text-xs uppercase tracking-wide text-text-muted">Route summary</p>
         <span className="text-[11px] text-text-muted">Map view unavailable — showing ordered stops</span>
       </div>
-
-      <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 border-b border-border pb-3 text-[11px] text-text-muted">
-        {LEGEND_ITEMS.map((item) => (
-          <span key={item.label} className="flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              className="inline-block h-2.5 w-2.5 rounded-full"
-              style={
-                item.kind === "ring"
-                  ? { border: `2px solid ${item.color}`, backgroundColor: "transparent" }
-                  : { backgroundColor: item.color }
-              }
-            />
-            {item.label}
-          </span>
-        ))}
-      </div>
-
+      <Legend />
       <ol className="flex flex-col gap-0">
         {stops.map((stop, i) => {
           const conflicted = hasConflict(stop.id);

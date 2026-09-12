@@ -115,7 +115,7 @@ export default function TripPage() {
   const pendingExtractionCount = messages.filter((m) => m.extractedIntentStatus === "pending").length;
 
   return (
-    <div className="grid h-full grid-cols-[260px_1fr_320px] gap-3 p-3">
+    <div className="grid h-full grid-cols-[260px_minmax(0,1fr)_320px] gap-3 p-3">
       {/* Left sidebar */}
       <aside className="flex flex-col gap-5 overflow-y-auto rounded-card border border-border bg-surface p-4">
         <div className="flex items-center justify-between gap-2">
