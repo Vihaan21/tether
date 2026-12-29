@@ -118,7 +118,7 @@ export default function LiveMap({
     if (!map) return;
     const bounds = new maplibregl.LngLatBounds();
     places.split("|").forEach((p) => bounds.extend(p.split(",").map(Number) as [number, number]));
-    map.fitBounds(bounds, { padding: 26, maxZoom: 14, duration: 500 });
+    map.fitBounds(bounds, { padding: { top: 24, right: 44, bottom: 44, left: 26 }, maxZoom: 14, duration: 500 });
   }, [map, places]);
 
   return <div ref={container} className="h-full w-full" role="region" aria-label="Map of the plan" />;

@@ -19,9 +19,13 @@ type Rule = Pick<Intent, "category" | "label" | "confidence"> & {
 };
 
 /** Sounds negative, isn't. Blanked out before looking for a "no". */
-const NOT_REALLY_NO = /\b(can(?:'|’)?t wait|can(?:'|’)?t get enough|not only|not just|why not|why don(?:'|’)?t we|no problem|no worries)\b/gi;
+const NOT_REALLY_NO = /\b(can(?:'|’)?t wait|can(?:'|’)?t get enough|not only|not just|why not|why don(?:'|’)?t we|no problem|no worries|never (?:been|tried|done|seen)|wouldn(?:'|’)?t mind)\b/gi;
 /** Neither yes nor no. */
-const INDIFFERENT = /\b(don(?:'|’)?t mind|don(?:'|’)?t care|doesn(?:'|’)?t matter|fine with|either way)\b/i;
+const INDIFFERENT = /\b(don(?:'|’)?t mind|don(?:'|’)?t care|doesn(?:'|’)?t matter|fine with|either way|not sure|not a (?:big|huge))\b/i;
+/** A "no" that comes after the thing: "museums bore me". */
+const NO_AFTER = /^\W*(?:\w+\W+){0,3}?(?:bores?|boring|overrated|(?:not|\w+n(?:'|’)t) (?:really )?(?:my|our) thing)\b/i;
+/** "I'd rather take the train than Uber" only asks for the train. */
+const LESS_WANTED = /\b(?:rather|prefer)\b.*?\b(?:than|over)\b.*/i;
 const NO = /\b(no|not|don(?:'|’)?t|doesn(?:'|’)?t|can(?:'|’)?t|cannot|never|avoid|skip|hate|without|isn(?:'|’)?t|rather not|sick of|tired of)\b/i;
 
 const avoid = (value: string, label: string): Rule["no"] => ({ category: "constraint", value: `avoid_${value}`, label });
@@ -29,8 +33,8 @@ const avoidRide = (value: string, label: string): Rule["no"] => ({ category: "tr
 
 const INTERESTS: Rule[] = [
   { category: "interest", value: "food", label: "Great food", confidence: 0.85, no: avoid("food", "No food stops"),
-    re: /\b(?:(?:great|good|amazing|local|best) (?:food|eats)|foodie|restaurants?|street food|pizza|ramen|sushi|tacos?|dumplings|dim sum|bagels?|brunch|coffee|caf[eé]s?|baker(?:y|ies)|desserts?|ice cream)(?![\wé])/i },
-  { category: "interest", value: "shopping", label: "Shopping", confidence: 0.85, no: avoid("shopping", "No shopping"), re: /\b(?:shopping|shops?|boutiques|thrifting|bookstores?)\b/i },
+    re: /\b(?:(?:great|good|amazing|local|best|cheap) (?:food|eats)|food (?:tour|hall|crawl)s?|foodie|restaurants?|street food|pizza|ramen|sushi|tacos?|dumplings|dim sum|bagels?|brunch|coffee|caf[eé]s?|baker(?:y|ies)|desserts?|ice cream)(?![\wé])/i },
+  { category: "interest", value: "shopping", label: "Shopping", confidence: 0.85, no: avoid("shopping", "No shopping"), re: /\b(?:shopping|(?<!coffee |tea )shops?|boutiques|thrifting|bookstores?)\b/i },
   { category: "interest", value: "museum", label: "Museums", confidence: 0.85, no: avoid("museum", "No museums"), re: /\b(?:museums?|art galler(?:y|ies)|galler(?:y|ies)|exhibit(?:ion)?s?)\b/i },
   { category: "interest", value: "outdoors", label: "Time outdoors", confidence: 0.8, no: avoid("outdoors", "Nothing outdoors"), re: /\b(?:(?:a|the|some|any|nice|city) parks?|parks|outdoors?|nature|hik(?:e|es|ing)|gardens?|beach(?:es)?|picnic)\b/i },
   { category: "interest", value: "scenic", label: "Great views", confidence: 0.75, re: /\b(?:skyline|views?|viewpoints?|lookouts?|rooftops?|sunset)\b/i },
@@ -42,11 +46,11 @@ const RIDES: Rule[] = [
   { category: "transport", value: "ferry", label: "Ferry / scenic ride", confidence: 0.85, no: avoidRide("ferry", "Avoids the ferry"), re: /\bferr(?:y|ies)\b/i },
   { category: "transport", value: "uber", label: "Prefers Uber", confidence: 0.75, no: avoidRide("uber", "Avoids Uber"), re: /\b(?:ubers?|rideshares?|lyft)\b/i },
   { category: "transport", value: "rental_car", label: "Rental car", confidence: 0.75, no: avoidRide("rental_car", "Avoids renting a car"), re: /\brental car|rent(?:ing)? a car\b/i },
-  { category: "transport", value: "transit", label: "Subway or bus", confidence: 0.7, no: avoidRide("transit", "Avoids the subway"), re: /\b(?:subway|metro|public transit|public transport)\b/i },
+  { category: "transport", value: "transit", label: "Subway or bus", confidence: 0.7, no: avoidRide("transit", "Avoids the subway"), re: /\b(?:subway|metro|trains?|public transit|public transport)\b/i },
   { category: "transport", value: "bike", label: "Biking", confidence: 0.7, no: avoidRide("bike", "Avoids biking"), re: /\b(?:bik(?:e|es|ing)|cycling)\b/i },
 ];
 const DIETS: Rule[] = [
-  { category: "constraint", value: "vegetarian", label: "Vegetarian only", confidence: 0.85, re: /\b(?:vegetarian|veggie)\b/i },
+  { category: "constraint", value: "vegetarian", label: "Vegetarian only", confidence: 0.85, re: /\b(?:vegetarian|veggie)\b|(?:don(?:'|’)?t|doesn(?:'|’)?t|can(?:'|’)?t|no longer) eat meat\b/i },
   { category: "constraint", value: "vegan", label: "Vegan only", confidence: 0.85, re: /\bvegan\b/i },
   { category: "constraint", value: "gluten_free", label: "Gluten-free", confidence: 0.85, re: /\b(?:gluten[- ]free|c(?:o)?eliac)\b/i },
   { category: "constraint", value: "halal", label: "Halal only", confidence: 0.8, re: /\bhalal\b/i },
@@ -56,9 +60,9 @@ const DIETS: Rule[] = [
 /** Limits people phrase as a whole sentence, where "no" is part of the meaning. */
 const LIMITS: Array<{ value: string; label: string; confidence: number; re: RegExp }> = [
   { value: "no_early_mornings", label: "No early mornings", confidence: 0.9,
-    re: /\b(?:no|not|hate|avoid|skip)\b.{0,12}\bearly\b|not a morning person|sleep(?:ing)? in\b|late starts?\b|\b(?:nothing|not|no \w+) before (?:9|10|11|noon)/i },
+    re: /\b(?:no|not|hate|avoid|skip)\b.{0,12}\bearly\b|not a morning person|sleep(?:ing)? in\b|late starts?\b|\b(?:nothing|not|no \w+) before (?:9|10|11|noon)|\bno [5-8] ?am\b/i },
   { value: "limited_walking", label: "Limited walking", confidence: 0.85,
-    re: /(?:can(?:'|’)?t|cannot|don(?:'|’)?t want to|rather not|hate to) walk (?:(?:that|too|very|so) )?(?:far|much|a lot|long)|\b(?:not (?:too |that )?much|no long|limited|minimal|less|no) walk(?:ing|s)\b|hate walking/i },
+    re: /(?:can(?:'|’)?t|cannot|don(?:'|’)?t want to|rather not|hate to) walk (?:(?:that|too|very|so) )?(?:far|much|a lot|long)|\b(?:not (?:too much|that much|much|a (?:ton|lot) of)|no long|limited|minimal|less|no) walk(?:ing|s)\b|hate walking/i },
 ];
 
 /** Splits where the subject changes. A plain "and" or "or" doesn't: "no museums or shopping" is one thought. */
@@ -71,6 +75,9 @@ const CAPPED = /\b(?:budget|under|below|less than|at most|max(?:imum)?|limit|cap
 /** A price for one thing isn't a daily budget. */
 const ONE_THING = /\b(?:tickets?|rides?|uber|taxi|hotel|room|night|flight|airbnb|dinner|lunch|breakfast|meal|total|altogether|for the (?:trip|weekend|week)|museum|entry)\b/i;
 const RIDE_CAP = /\b(?:no|under|max|limit|keep)\b.{0,20}\b(?:rides?|ubers?|taxis?|cabs?)\b.{0,20}\$\s?(\d{1,4})/i;
+const PER_RIDE_CAP = /\b(?:no more than|under|max|at most|up to)\s*\$\s?(\d{1,4})\s*(?:per|an?|for an?|each|on)\s*(?:ride|uber|taxi|cab)\b/i;
+/** Things people can't have. We can't check menus, so these become a reminder on food stops. */
+const CANT_HAVE = /\b(?:allerg(?:ic|y) to|intolerant to|can(?:'|’)?t (?:do|have|eat)) (?:any )?(shellfish|dairy|lactose|(?:pea|tree )?nuts?|eggs?|soy|fish|sesame|gluten|wheat)\b/i;
 
 function budgetIn(message: string): Intent | null {
   for (const clause of message.split(/[;!?\n]+|\.(?!\d)|,(?!\d{3})/)) {
@@ -97,19 +104,30 @@ export class MockLlmProvider implements LlmProvider {
       if (match) add({ category: "constraint", value: limit.value, label: limit.label, confidence: limit.confidence, sentiment: "require", sourceQuote: match[0] });
     }
 
-    const rideCap = message.match(RIDE_CAP);
+    const rideCap = message.match(PER_RIDE_CAP) ?? message.match(RIDE_CAP);
     if (rideCap) add({ category: "constraint", value: `max_ride_cost_${rideCap[1]}`, label: `No rides over $${rideCap[1]}`, sentiment: "require", confidence: 0.9, sourceQuote: rideCap[0] });
+    const cantHave = message.match(CANT_HAVE);
+    if (cantHave) {
+      const what = cantHave[1].toLowerCase();
+      add({ category: "constraint", value: `no_${what.replace(" ", "_")}`, label: `No ${what}`, sentiment: "require", confidence: 0.9, sourceQuote: cantHave[0] });
+    }
     const budget = budgetIn(message);
     if (budget) add(budget);
 
-    for (const clause of clauses(message.replace(NOT_REALLY_NO, " "))) {
-      if (INDIFFERENT.test(clause)) continue;
+    // "Is anyone vegetarian?" asks, it doesn't tell.
+    const asking = /\b(?:is|are|does) (?:any|every)(?:one|body)\b/i.test(message);
+    for (const part of clauses(message.replace(NOT_REALLY_NO, " "))) {
+      if (INDIFFERENT.test(part)) continue;
+      const clause = part.replace(LESS_WANTED, (m) => m.replace(/\b(?:than|over)\b.*/i, ""));
       for (const rule of [...INTERESTS, ...RIDES, ...DIETS]) {
         const match = clause.match(rule.re);
         if (!match || match.index === undefined) continue;
         if (rule.category === "transport" && rideCap) continue; // the cap already says it
         const { category, value, label, confidence } = rule;
-        if (!NO.test(clause.slice(0, match.index))) {
+        if (asking && category === "constraint") continue;
+        const meatFree = /eat meat$/i.test(match[0]); // its "don't" is the point
+        const refused = !meatFree && (NO.test(clause.slice(0, match.index)) || NO_AFTER.test(clause.slice(match.index + match[0].length)));
+        if (!refused) {
           add({ category, value, label, confidence, sentiment: category === "constraint" ? "require" : "prefer", sourceQuote: match[0] });
         } else if (rule.no) {
           add({ ...rule.no, confidence, sentiment: "avoid", sourceQuote: clause.trim() });

@@ -80,6 +80,10 @@ export function fitReasons(place: Pick<PlaceCandidate, "categories" | "servesVeg
     const constraints = confirmedConstraints(prefs);
     if (constraints.includes("vegetarian") && place.servesVegetarianFood) reasons.push("Serves vegetarian food");
     const unchecked = Object.keys(DIET_NAMES).filter((d) => constraints.includes(d)).map((d) => DIET_NAMES[d]);
+    for (const c of constraints) {
+      const food = /^no_(shellfish|dairy|lactose|(?:pea|tree_)?nuts?|eggs?|soy|fish|sesame|gluten|wheat)$/.exec(c)?.[1];
+      if (food) unchecked.push(`${food.replace("_", " ")}-free`);
+    }
     if (constraints.includes("vegetarian") && place.servesVegetarianFood == null) unchecked.unshift("vegetarian");
     if (unchecked.length) reasons.push(`Check they do ${unchecked.join(" and ")}`);
   }

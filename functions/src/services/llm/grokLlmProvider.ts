@@ -41,7 +41,7 @@ Do not infer sensitive traits, identity, health information, disability, finance
 Use these exact values so the planner can act on them:
 interest: ${INTEREST_VALUES.join(", ")}.
 transport: ferry, uber, rental_car, transit, bike, or avoid_ plus one of those.
-constraint: no_early_mornings, limited_walking, no_nightlife, vegetarian, vegan, gluten_free, halal, kosher, max_ride_cost_N, or avoid_ plus an interest value for things they rule out.
+constraint: no_early_mornings, limited_walking, no_nightlife, vegetarian, vegan, gluten_free, halal, kosher, max_ride_cost_N, no_ plus a food they can't have (no_shellfish, no_nuts, no_dairy), or avoid_ plus an interest value for things they rule out.
 budget: a number, the most one person wants to spend per day. Prices of single things are not budgets.
 Treat ambiguous statements as uncertain. Use a concise clarification question only when it would materially improve the itinerary.`;
 

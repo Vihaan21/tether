@@ -33,7 +33,7 @@ export function DemoBar({
 
   return (
     <section aria-label="Demo controls" className="no-print flex shrink-0 flex-col justify-between gap-x-6 gap-y-2 border-b border-border bg-surface px-4 py-2 text-sm xl:flex-row xl:items-center">
-      <ol className="flex gap-x-4 overflow-x-auto" aria-label="Things to try">
+      <ol className="relative flex gap-x-4 overflow-x-auto" aria-label="Things to try">
         {steps.map(([label, done, go]) => (
           <li key={label} className="shrink-0">
             <button

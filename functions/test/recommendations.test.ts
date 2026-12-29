@@ -74,6 +74,11 @@ describe("filling a gap", () => {
     expect((await fill({ places: known, prefs: [constraint("vegan")] })).map((r) => r.placeId)).toEqual(["yes"]);
   });
 
+  it("reminds people about allergies it can't check", async () => {
+    const [best] = await fill({ places: [place("cafe", ["food"])], prefs: [constraint("no_shellfish")] });
+    expect(best.reasons).toContain("Check they do shellfish-free");
+  });
+
   it("respects things the group ruled out", async () => {
     const places = [place("museum", ["museum", "activity"]), place("bar", ["nightlife"]), place("park", ["outdoor"])];
     const ids = (await fill({ places, from: 18, to: 22, prefs: [constraint("avoid_museum"), constraint("no_nightlife")] })).map((r) => r.placeId);

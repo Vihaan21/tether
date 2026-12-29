@@ -31,6 +31,17 @@ describe("hears", () => {
     ["keep it under $120 a day", ["budget:120"]],
     ["my budget is $90", ["budget:90"]],
     ["I can do 80 dollars per day", ["budget:80"]],
+    ["budget-wise I'm thinking 100 a day", ["budget:100"]],
+    ["never been to a jazz club, would love to", ["interest:nightlife"]],
+    ["let's do a food tour", ["interest:food"]],
+    ["my knees are bad so not a ton of walking", ["constraint:limited_walking"]],
+    ["please no 7am starts", ["constraint:no_early_mornings"]],
+    ["no more than $25 per uber", ["constraint:max_ride_cost_25"]],
+    ["I don't eat meat", ["constraint:vegetarian"]],
+    ["I'm allergic to shellfish", ["constraint:no_shellfish"]],
+    ["Can't do dairy", ["constraint:no_dairy"]],
+    ["I'd rather take the train than uber", ["transport:transit"]],
+    ["I'd rather not Uber", ["transport:avoid_uber"]],
   ])("%s", async (message, expected) => expect(await hear(message)).toEqual(expected));
 });
 
@@ -42,13 +53,18 @@ describe("understands no", () => {
     ["no bars or clubs for me", ["constraint:no_nightlife"]],
     ["No museums, but I love shopping", ["constraint:avoid_museum", "interest:shopping"]],
     ["I'm not vegetarian", []],
+    ["honestly museums bore me", ["constraint:avoid_museum"]],
+    ["museums aren't really my thing", ["constraint:avoid_museum"]],
+    ["Not sure about museums", []],
+    ["I'm not a big museum person but I'll go if you all want", []],
+    ["let's not do the ferry, I get seasick", ["transport:avoid_ferry"]],
     ["I can't wait to go shopping", ["interest:shopping"]],
     ["I don't mind museums", []],
   ])("%s", async (message, expected) => expect(await hear(message)).toEqual(expected));
 });
 
 describe("does not make things up", () => {
-  it.each(["ok sounds good", "The museum ticket is $30", "Dinner was $45 each last time", "Where should we park the car?", "I'll book the hotel, $200 a night", "early mornings are fine now"])(
+  it.each(["ok sounds good", "is anyone vegetarian?", "meet at the coffee shop at 9", "can we keep dinner under $40", "I've got about $300 for the whole weekend", "parking will be a nightmare", "The museum ticket is $30", "Dinner was $45 each last time", "Where should we park the car?", "I'll book the hotel, $200 a night", "early mornings are fine now"])(
     "%s", async (message) => {
       const heard = await hear(message);
       expect(heard.filter((h) => !h.startsWith("interest:museum") && !h.startsWith("interest:food"))).toEqual([]);
