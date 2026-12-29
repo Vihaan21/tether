@@ -6,7 +6,19 @@
  */
 import { tripDayCount } from "../plan";
 import { classifyConflict } from "../../../functions/src/services/analysis/conflictAnalysis";
-import { scoreGapFill } from "../../../functions/src/services/analysis/gapFillScoring";
+import { pickAlternatives, scoreGapFill } from "../../../functions/src/services/analysis/gapFillScoring";
+import {
+  budgetLeftOnDay,
+  dailyBudget,
+  fitReasons,
+  isRuledOut,
+  kindOfStop,
+  maxWalkMinutes,
+  mealTimes,
+  minGapMinutes,
+  rideCap,
+  slotInGap,
+} from "../../../functions/src/services/analysis/placeFit";
 import {
   findStaleConflictIds,
   findStaleRecommendationIds,
@@ -17,6 +29,7 @@ import {
   rankSuggestionCandidates,
 } from "../../../functions/src/services/analysis/suggestionScoring";
 import {
+  applyRideCap,
   priceTransportPoll,
   resolvePollOutcome,
   shouldCreateTransportPoll,
@@ -32,6 +45,7 @@ import {
 import {
   conflictMessage,
   conflictResolvedMessage,
+  freeTime,
   gapFillMessage,
   pollCreatedMessage,
   pollResolvedMessage,
@@ -53,7 +67,6 @@ import type {
 import { getSandboxUid, getState, mutate, onCreate, type SandboxState } from "./store";
 
 const BUFFER_MINUTES = 10;
-const MIN_GAP_MINUTES = 45;
 const MINUTE = 60000;
 
 const routing: RoutingProvider = { getTravelTime: async (req) => estimateRoute(req) };
@@ -87,9 +100,9 @@ function travel(prev: TripStop, next: TripStop, mode: TransportLeg["mode"]) {
 }
 
 /** Keeps the chosen mode where there is one; otherwise walks short hops and rides long ones. */
-function legBetween(prev: TripStop, next: TripStop): TransportLeg {
+function legBetween(prev: TripStop, next: TripStop, walkLimit: number): TransportLeg {
   let mode = next.transportFromPrevious?.mode ?? "walk";
-  if (mode === "walk" && travel(prev, next, "walk").durationMinutes > 30) mode = "transit";
+  if (mode === "walk" && travel(prev, next, "walk").durationMinutes > walkLimit) mode = "transit";
   const route = travel(prev, next, mode);
   return {
     mode,
@@ -105,7 +118,7 @@ function legBetween(prev: TripStop, next: TripStop): TransportLeg {
 function refreshAnalysis(s: SandboxState): void {
   s.analysis = {
     planVersion: s.trip.activePlanVersion,
-    budget: computeBudget(s.stops, s.trip.settings, s.trip.members.length, s.polls, tripDayCount(s.trip)),
+    budget: computeBudget(s.stops, { ...s.trip.settings, budgetPerPerson: dailyBudget(s.trip.settings, s.preferences) }, s.trip.members.length, s.polls, tripDayCount(s.trip)),
     feasibility: computeFeasibility(s.conflicts),
     fairness: computeFairness(s.preferences, s.messages, s.trip.members),
     preferenceSummary: computePreferenceSummary(s.preferences),
@@ -127,7 +140,7 @@ function checkPlan(s: SandboxState, announce: boolean): void {
 
   for (const [prev, next] of pairs) {
     const target = s.stops.find((x) => x.id === next.id)!;
-    target.transportFromPrevious = legBetween(prev, next);
+    target.transportFromPrevious = legBetween(prev, next, maxWalkMinutes(s.preferences));
     const travelMinutes = target.transportFromPrevious.durationMinutes;
     const gap = Math.round((next.startTime.getTime() - prev.endTime.getTime()) / MINUTE);
     const result = classifyConflict(travelMinutes, gap, BUFFER_MINUTES);
@@ -188,7 +201,7 @@ function checkPlan(s: SandboxState, announce: boolean): void {
   s.recommendations = s.recommendations.filter((r) => {
     if (r.status !== "active" || r.type !== "gap_fill") return true;
     const pair = pairs.find(([a, b]) => r.relatedStopIds[0] === a.id && r.relatedStopIds[1] === b.id);
-    return pair !== undefined && spareBetween(...pair) >= MIN_GAP_MINUTES;
+    return pair !== undefined && spareBetween(...pair) >= minGapMinutes(s.trip.settings.pace);
   });
   refreshAnalysis(s);
 }
@@ -199,62 +212,59 @@ function spareBetween(prev: TripStop, next: TripStop): number {
   return (next.startTime.getTime() - prev.endTime.getTime()) / MINUTE - leg - BUFFER_MINUTES;
 }
 
-/** Finds one good stop for each long open gap. Never re-asks about a decided gap. */
+/**
+ * Finds one good stop for each long open gap, and swaps an open offer when a
+ * better one appears (someone confirmed "vegetarian", say). Never re-asks
+ * about a gap the group already decided.
+ */
 async function fillGaps(announce: boolean): Promise<void> {
   const s = getState();
+  const minGap = minGapMinutes(s.trip.settings.pace);
   for (const [prev, next] of getAdjacentPairs(s.stops)) {
     const spare = spareBetween(prev, next);
     const id = `rec-gapfill-${prev.id}-${next.id}`;
-    if (spare < MIN_GAP_MINUTES || s.recommendations.some((r) => r.id === id)) continue;
+    const current = s.recommendations.find((r) => r.id === id);
+    if (spare < minGap || (current && current.status !== "active")) continue;
 
     const ranked = await scoreGapFill(
       {
-        prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime },
-        next: { lat: next.lat, lng: next.lng, startTime: next.startTime },
+        prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime, category: kindOfStop(prev) },
+        next: { lat: next.lat, lng: next.lng, startTime: next.startTime, category: kindOfStop(next) },
         spareMinutes: spare,
         confirmedPreferences: s.preferences,
-        budgetPerPerson: s.trip.settings.budgetPerPerson,
+        budgetPerPerson: budgetLeftOnDay(dailyBudget(s.trip.settings, s.preferences), s.stops, prev.day),
         excludePlaceIds: s.stops.map((x) => x.placeId),
+        dayMeals: mealTimes(s.stops, prev.day),
       },
       { places: mockPlacesProvider, routing },
     );
     const best = ranked[0];
-    if (!best) continue;
-    const hours = Math.floor(spare / 60);
-    const free = hours >= 1 ? `${hours} free hour${hours === 1 ? "" : "s"}` : `${Math.round(spare)} free minutes`;
 
     mutate((d) => {
       // The plan may have changed while scoring.
       const pair = getAdjacentPairs(d.stops).find(([a, b]) => a.id === prev.id && b.id === next.id);
-      if (!pair || spareBetween(...pair) < MIN_GAP_MINUTES || d.recommendations.some((r) => r.id === id)) return;
+      const open = d.recommendations.find((r) => r.id === id);
+      if (!pair || spareBetween(...pair) < minGap || (open && open.status !== "active")) return;
+      d.recommendations = d.recommendations.filter((r) => r.id !== id);
+      if (!best) return;
+      const { reasons, ...place } = best;
       d.recommendations.push({
         id,
         type: "gap_fill",
         proposedStopIds: [],
-        recommendation: {
-          placeId: best.placeId,
-          name: best.name,
-          category: best.category,
-          lat: best.lat,
-          lng: best.lng,
-          costPerPerson: best.costPerPerson,
-          detourMinutes: best.detourMinutes,
-          rating: best.rating,
-          reviewCount: best.reviewCount,
-          alternatives: ranked.slice(1).filter((c) => c.category !== best.category).slice(0, 2),
-        },
-        explanation: [`You have about ${free} between ${prev.name} and ${next.name}.`, ...best.reasons],
+        recommendation: { ...place, alternatives: pickAlternatives(ranked) },
+        explanation: [`You have ${freeTime(spare)} between ${prev.name} and ${next.name}`, ...reasons],
         relatedStopIds: [prev.id, next.id],
         idempotencyKey: id,
-        createdAt: new Date(),
+        createdAt: open?.createdAt ?? new Date(),
         expiresAt: null,
         status: "active",
         planVersion: d.trip.activePlanVersion,
       });
-      if (announce) {
+      if (announce && open?.recommendation.placeId !== best.placeId) {
         say(
           d,
-          `${id}-msg`,
+          `${id}-${best.placeId}-msg`,
           gapFillMessage({
             spareMinutes: Math.round(spare),
             fromName: prev.name,
@@ -270,6 +280,15 @@ async function fillGaps(announce: boolean): Promise<void> {
   }
 }
 
+/** What people want changed, so every open suggestion gets another look. */
+async function reconsider(): Promise<void> {
+  mutate((s) => {
+    checkPlan(s, true); // walking limits change how you get around
+    s.polls = s.polls.map((p) => (p.status === "open" && p.category === "transport" ? applyRideCap(p, rideCap(s.preferences)) : p));
+  });
+  await Promise.all([fillGaps(true), rankNearby()]);
+}
+
 /** Fire-and-forget re-plan after a schedule change, like the stop-write trigger. */
 async function replan(): Promise<void> {
   await wait(450);
@@ -277,46 +296,53 @@ async function replan(): Promise<void> {
   await fillGaps(true);
 }
 
-async function loadSuggestions(): Promise<void> {
+/** Ranks places around the destination for this group. Keeps what people already added or hid. */
+async function rankNearby(): Promise<void> {
   const s = getState();
-  if (s.suggestions.length > 0) return;
   const candidates = await mockPlacesProvider.searchCandidates({
     center: { lat: s.trip.destinationLat ?? 40.7128, lng: s.trip.destinationLng ?? -74.006 },
     categories: [],
     radiusMeters: 7000,
     hardConstraints: [],
   });
+  const decided = s.suggestions.filter((x) => x.status !== "active");
   const ranked = rankSuggestionCandidates({
     candidates,
-    existingPlaceIds: s.stops.map((x) => x.placeId),
+    existingPlaceIds: [...s.stops, ...decided].map((x) => x.placeId),
     confirmedPreferences: s.preferences,
-    budgetPerPerson: s.trip.settings.budgetPerPerson,
+    budgetPerPerson: dailyBudget(s.trip.settings, s.preferences),
     limit: 8,
   });
   mutate((d) => {
-    if (d.suggestions.length > 0) return;
-    d.suggestions = ranked.map(({ candidate, score }) => ({
-      id: candidate.placeId,
-      placeId: candidate.placeId,
-      name: candidate.name,
-      category: candidate.categories[0] ?? "activity",
-      lat: candidate.lat,
-      lng: candidate.lng,
-      rating: candidate.rating ?? null,
-      reviewCount: candidate.reviewCount ?? null,
-      estimatedCostPerPerson: candidate.estimatedCostPerPerson ?? null,
-      priceLevel: candidate.priceLevel ?? null,
-      score,
-      providerAttribution: candidate.providerAttribution ?? null,
-      providerUrl: null,
-      sourceStopId: null,
-      status: "active",
-      requestedDay: null,
-      requestedStartTime: null,
-      requestedByUid: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }));
+    const kept = d.suggestions.filter((x) => x.status !== "active");
+    const taken = new Set([...d.stops, ...kept].map((x) => x.placeId));
+    d.suggestions = [
+      ...kept,
+      ...ranked.filter(({ candidate }) => !taken.has(candidate.placeId) && !isRuledOut(candidate, d.preferences)).map(({ candidate, score }) => ({
+        id: candidate.placeId,
+        placeId: candidate.placeId,
+        name: candidate.name,
+        category: candidate.categories[0] ?? "activity",
+        categories: candidate.categories,
+        lat: candidate.lat,
+        lng: candidate.lng,
+        rating: candidate.rating ?? null,
+        reviewCount: candidate.reviewCount ?? null,
+        estimatedCostPerPerson: candidate.estimatedCostPerPerson ?? null,
+        priceLevel: candidate.priceLevel ?? null,
+        score,
+        fitReasons: fitReasons(candidate, d.preferences),
+        providerAttribution: candidate.providerAttribution ?? null,
+        providerUrl: null,
+        sourceStopId: null,
+        status: "active" as const,
+        requestedDay: null,
+        requestedStartTime: null,
+        requestedByUid: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
+    ];
   });
 }
 
@@ -391,7 +417,10 @@ export function setPreference(id: string, patch: Partial<TripPreference>, uid?: 
       const pollId = "poll-transport-auto";
       const pair = getAdjacentPairs(s.stops)[0];
       s.polls.push({
-        ...(pair ? priceTransportPoll(STANDARD_TRANSPORT_POLL, ...pair) : STANDARD_TRANSPORT_POLL),
+        ...applyRideCap(
+          pair ? priceTransportPoll(STANDARD_TRANSPORT_POLL, ...pair) : STANDARD_TRANSPORT_POLL,
+          rideCap(s.preferences),
+        ),
         relatedStopIds: pair?.map((x) => x.id),
         id: pollId,
         createdAt: new Date(),
@@ -409,6 +438,7 @@ export function setPreference(id: string, patch: Partial<TripPreference>, uid?: 
     }
     refreshAnalysis(s);
   });
+  void reconsider();
 }
 
 export function addPreferences(
@@ -431,6 +461,7 @@ export function addPreferences(
     }
     refreshAnalysis(s);
   });
+  void reconsider();
 }
 
 function castVote(pollId: string, uid: string, optionId: string): void {
@@ -549,11 +580,10 @@ export function decideRecommendation(id: string, status: "accepted" | "dismissed
       costPerPerson: number | null;
       rating: number | null;
       reviewCount: number | null;
+      toMinutes: number;
+      fromMinutes: number;
+      visitMinutes: number;
     };
-    const there = travel(prev, { ...next, lat: place.lat, lng: place.lng }, "walk").durationMinutes;
-    // Round to the next five minutes: "12:27" reads like a machine wrote it.
-    const earliest = prev.endTime.getTime() + (there + BUFFER_MINUTES) * MINUTE;
-    const start = new Date(Math.ceil(earliest / (5 * MINUTE)) * 5 * MINUTE);
     addStop(s, {
       id: `stop-from-${id}`,
       placeId: place.placeId,
@@ -562,8 +592,7 @@ export function decideRecommendation(id: string, status: "accepted" | "dismissed
       lat: place.lat,
       lng: place.lng,
       day: prev.day,
-      startTime: start,
-      endTime: new Date(start.getTime() + 60 * MINUTE),
+      ...slotInGap({ ...place, prevEnd: prev.endTime, nextStart: next.startTime, bufferMinutes: BUFFER_MINUTES }),
       cost: place.costPerPerson,
       rating: place.rating,
       reviewCount: place.reviewCount,
@@ -571,6 +600,8 @@ export function decideRecommendation(id: string, status: "accepted" | "dismissed
       reasons: rec.explanation.slice(1),
       createdBy: "thirdFriend",
     });
+    // The onward hop starts somewhere new: walk it if it's now close.
+    if (next.transportFromPrevious?.mode === "transit") next.transportFromPrevious = null;
     const suggestion = s.suggestions.find((x) => x.placeId === place.placeId);
     if (suggestion) suggestion.status = "added";
     say(s, `accepted-${id}`, recommendationAcceptedMessage({ placeName: place.name, idempotencyKey: id }));
@@ -617,6 +648,7 @@ export function updateSettings(patch: Partial<TripSettings>): void {
     Object.assign(s.trip.settings, patch);
     refreshAnalysis(s);
   });
+  if (patch.pace || patch.budgetPerPerson !== undefined) void reconsider();
 }
 
 export function heartbeat(uid: string): void {
@@ -632,5 +664,5 @@ export function leave(uid: string): void {
 }
 
 export async function openRoom(): Promise<void> {
-  await loadSuggestions();
+  if (getState().suggestions.length === 0) await rankNearby();
 }

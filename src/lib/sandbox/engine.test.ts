@@ -83,4 +83,78 @@ describe("demo trip", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(getState().preferences.some((p) => p.value === "vegan")).toBe(false);
   });
+
+  const settle = () => vi.advanceTimersByTimeAsync(3000);
+  const confirm = async (text: string) => {
+    void engine.sendChatMessage({ uid: "demo-alex", name: "Alex", text });
+    await settle();
+    for (const p of getState().preferences.filter((x) => x.status === "suggested" && x.proposedBy === "thirdFriend" && x.id !== "pref-uber")) {
+      engine.setPreference(p.id, { status: "confirmed" }, "demo-alex");
+    }
+    await settle();
+  };
+  const offer = () => getState().recommendations.find((r) => r.status === "active");
+  const nearby = () => getState().suggestions.filter((x) => x.status === "active");
+
+  it("opens on the offer its own scoring would pick", async () => {
+    const { recommendation: seeded, explanation } = offer()!;
+    engine.updateSettings({ pace: "balanced" });
+    await settle();
+    expect(offer()!.recommendation).toMatchObject(seeded);
+    expect(offer()!.explanation).toEqual(explanation);
+  });
+
+  it("drops meat places the moment vegetarian is confirmed", async () => {
+    await engine.openRoom();
+    expect(nearby().map((x) => x.name)).toContain("Katz's Delicatessen");
+    await confirm("I'm vegetarian");
+    expect(nearby().map((x) => x.name)).not.toContain("Katz's Delicatessen");
+    expect(nearby().length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("follows a tighter budget", async () => {
+    await confirm("keep it under $60 a day");
+    expect(getState().analysis.budget.targetPerPerson).toBe(120);
+    expect(getState().analysis.budget.status).toBe("over");
+  });
+
+  it("stops suggesting what somebody ruled out", async () => {
+    await engine.openRoom();
+    await confirm("no museums please");
+    expect(nearby().some((x) => x.category === "museum")).toBe(false);
+    const names = nearby().length;
+    engine.dismissSuggestion(nearby()[0].id);
+    expect(nearby().length).toBe(names - 1);
+  });
+
+  it("keeps the schedule intact after accepting any offer", async () => {
+    engine.updateStopSchedule("stop-dinner-dumbo", { day: 1, startTime: new Date(stop("stop-dinner-dumbo").startTime.getTime() + 25 * MIN), endTime: new Date(stop("stop-dinner-dumbo").endTime.getTime() + 25 * MIN) });
+    await settle();
+    engine.decideRecommendation(offer()!.id, "accepted");
+    await settle();
+    expect(getState().conflicts.filter((c) => !c.resolved)).toEqual([]);
+  });
+
+  it("never asks again about a gap somebody skipped", async () => {
+    const id = offer()!.id;
+    engine.decideRecommendation(id, "dismissed");
+    await confirm("I'd love a museum and great coffee");
+    expect(getState().recommendations.find((r) => r.id === id)!.status).toBe("dismissed");
+    expect(offer()).toBeUndefined();
+  });
+
+  it("blocks rides over the group's price cap", async () => {
+    await confirm("no rides over $10");
+    expect(getState().polls[0].options.filter((o) => o.isBlocked)).toHaveLength(2);
+  });
+
+  it("adds a nearby place at the chosen time and takes it off the list", async () => {
+    await engine.openRoom();
+    const pick = nearby()[0];
+    const start = new Date(stop("stop-evening-dinner").endTime.getTime() + 60 * MIN);
+    engine.addSuggestion(pick.id, 2, "demo-sam", start);
+    await settle();
+    expect(getState().stops.find((x) => x.placeId === pick.placeId)).toMatchObject({ day: 2, startTime: start });
+    expect(nearby().map((x) => x.id)).not.toContain(pick.id);
+  });
 });

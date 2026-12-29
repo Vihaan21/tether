@@ -21,6 +21,7 @@ import { geocodeDestination } from "../services/places/geocode";
 import { populateSuggestionsNearCenter, mapToStopCategory } from "../services/analysis/suggestionsAnalysis";
 import { getQualityScore, getPreferenceFitScore } from "../utils/scoring";
 import { config } from "../config";
+import { dailyBudget } from "../services/analysis/placeFit";
 import type { TripPreference, TripStop } from "../types/tripTypes";
 
 function toJsDate(value: unknown): Date | undefined {
@@ -74,7 +75,7 @@ export const ensureTripSuggestions = onCall(async (request) => {
       center: { lat, lng },
       sourceStopId: null,
       confirmedPreferences,
-      budgetPerPerson: trip.settings?.budgetPerPerson ?? null,
+      budgetPerPerson: dailyBudget(trip.settings, confirmedPreferences),
     });
     return { created };
   } catch (err) {
@@ -168,11 +169,13 @@ export const onSuggestionAddedToPlan = onDocumentUpdated(
     const category = String(after.category ?? "activity");
     const stopCategory = mapToStopCategory([category]);
     const estimatedCostPerPerson = after.estimatedCostPerPerson != null ? Number(after.estimatedCostPerPerson) : null;
+    const prefsSnap = await db().collection(`trips/${tripId}/preferences`).get();
+    const preferences = prefsSnap.docs.map((d) => ({ ...(d.data() as TripPreference), id: d.id }));
     const preferenceFit = getPreferenceFitScore({
-      categories: [category],
-      confirmedPreferences: [],
+      categories: (after.categories as string[] | undefined) ?? [category],
+      confirmedPreferences: preferences,
       estimatedCostPerPerson,
-      budgetPerPerson: trip.settings?.budgetPerPerson ?? null,
+      budgetPerPerson: dailyBudget(trip.settings, preferences),
       startTime,
       timeZone: trip.timeZone ?? DEFAULT_TIME_ZONE,
     });

@@ -27,6 +27,7 @@
 import { logger } from "firebase-functions/v2";
 import { config } from "../../config";
 import { fetchJson } from "../../utils/http";
+import { INTEREST_VALUES } from "../analysis/placeFit";
 import { extractedIntentSchema } from "../../utils/validation";
 import type { ExtractedIntent, TripPreference } from "../../types/tripTypes";
 import type { LlmProvider } from "./llmProvider";
@@ -37,6 +38,11 @@ const EXTRACTION_SYSTEM_PROMPT = `You are Tether's preference-extraction engine 
 Extract only travel-planning preferences that are explicit or strongly implied in the message.
 Return valid JSON matching the supplied schema and nothing else.
 Do not infer sensitive traits, identity, health information, disability, finances beyond an explicitly stated budget, or personal location.
+Use these exact values so the planner can act on them:
+interest: ${INTEREST_VALUES.join(", ")}.
+transport: ferry, uber, rental_car, transit, bike, or avoid_ plus one of those.
+constraint: no_early_mornings, limited_walking, no_nightlife, vegetarian, vegan, gluten_free, halal, kosher, max_ride_cost_N, or avoid_ plus an interest value for things they rule out.
+budget: a number, the most one person wants to spend per day. Prices of single things are not budgets.
 Treat ambiguous statements as uncertain. Use a concise clarification question only when it would materially improve the itinerary.`;
 
 const COMMENTARY_SYSTEM_PROMPT = `You are Tether, a warm, concise, slightly witty travel-planning friend.

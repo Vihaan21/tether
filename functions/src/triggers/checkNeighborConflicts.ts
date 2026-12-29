@@ -20,19 +20,23 @@ import { minutesBetween } from "../utils/dateTime";
 import { getRoutingProvider } from "../services/routing/providerFactory";
 import { classifyConflict } from "../services/analysis/conflictAnalysis";
 import { scoreGapFillCandidates } from "../services/analysis/gapFillAnalysis";
-import { populateSuggestionsNearCenter } from "../services/analysis/suggestionsAnalysis";
+import { populateSuggestionsNearCenter, refreshSuggestions } from "../services/analysis/suggestionsAnalysis";
+import { pickAlternatives } from "../services/analysis/gapFillScoring";
+import { budgetLeftOnDay, dailyBudget, kindOfStop, maxWalkMinutes, mealTimes, minGapMinutes, rideCap } from "../services/analysis/placeFit";
+import { applyRideCap } from "../services/analysis/transportPoll";
 import { scoreSunsetCandidates } from "../services/analysis/sunsetAnalysis";
 import { mockSunsetProvider } from "../services/sunset/mockSunsetProvider";
 import {
   conflictMessage,
   conflictResolvedMessage,
+  freeTime,
   gapFillMessage,
   sunsetSuggestionMessage,
 } from "../services/commentary/thirdFriendMessages";
 import { withOptionalGrokCommentary } from "../services/commentary/grokCommentary";
 import { writeAnalysis } from "./calculateBudgetSummary";
 import type { TravelMode } from "../services/routing/routingProvider";
-import type { TripConflict, TripPreference, TripRecommendation, TripStop } from "../types/tripTypes";
+import type { TripConflict, TripPoll, TripPreference, TripRecommendation, TripStop } from "../types/tripTypes";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -69,9 +73,14 @@ function currentPair(stops: TripStop[], prev: TripStop, next: TripStop): boolean
     b.lat === next.lat && b.lng === next.lng && (b.transportFromPrevious?.mode ?? "walk") === (next.transportFromPrevious?.mode ?? "walk"));
 }
 
-async function checkAndWriteConflict(tripId: string, prev: TripStop, next: TripStop, planVersion: number): Promise<{ feasible: boolean; spareMinutes: number; travelMinutes: number } | null> {
-  const mode: TravelMode = next.transportFromPrevious?.mode ?? "walk";
-  const route = await getRoutingProvider().getTravelTime({ origin: prev, destination: next, mode, departureTime: prev.endTime });
+async function checkAndWriteConflict(tripId: string, prev: TripStop, next: TripStop, planVersion: number, walkLimit: number): Promise<{ feasible: boolean; spareMinutes: number; travelMinutes: number } | null> {
+  let mode: TravelMode = next.transportFromPrevious?.mode ?? "walk";
+  const routeBy = (by: TravelMode) => getRoutingProvider().getTravelTime({ origin: prev, destination: next, mode: by, departureTime: prev.endTime });
+  let route = await routeBy(mode);
+  if (mode === "walk" && route.durationMinutes > walkLimit) {
+    mode = "transit";
+    route = await routeBy(mode);
+  }
   const availableGapMinutes = minutesBetween(prev.endTime, next.startTime);
   const classification = classifyConflict(route.durationMinutes, availableGapMinutes, config.defaultTransitionBufferMinutes);
   const leg = {
@@ -144,37 +153,33 @@ async function dismissPairRecommendations(tripId: string, prev: TripStop, next: 
   });
 }
 
-async function runGapFillForPair(
-  tripId: string,
-  prev: TripStop,
-  next: TripStop,
-  spareMinutes: number,
-  planVersion: number,
-  excludePlaceIds: string[],
-  timeZone: string,
-): Promise<void> {
-  if (spareMinutes < config.minGapFillSpareMinutes) return;
+type PlanContext = {
+  tripId: string;
+  planVersion: number;
+  timeZone: string;
+  pace?: "relaxed" | "balanced" | "packed";
+  stops: TripStop[];
+  preferences: TripPreference[];
+  budget: number | null;
+};
 
+async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripStop, spareMinutes: number): Promise<void> {
+  const { tripId, planVersion } = ctx;
   const recId = `rec-gapfill-${prev.id}-${next.id}`;
   const recRef = db().collection(`trips/${tripId}/recommendations`).doc(recId);
   const existing = await recRef.get();
   // Never overwrite a user's decision.
   if (existing.exists && ["accepted", "dismissed"].includes(existing.data()?.status)) return;
 
-  const prefsSnap = await db().collection(`trips/${tripId}/preferences`).get();
-  const confirmedPreferences = prefsSnap.docs.map((d) => ({ ...(d.data() as TripPreference), id: d.id }));
-
-  const tripSnap = await db().collection("trips").doc(tripId).get();
-  const budgetPerPerson = tripSnap.data()?.settings?.budgetPerPerson ?? null;
-
   const candidates = await scoreGapFillCandidates({
-    prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime },
-    next: { lat: next.lat, lng: next.lng, startTime: next.startTime },
+    prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime, category: kindOfStop(prev) },
+    next: { lat: next.lat, lng: next.lng, startTime: next.startTime, category: kindOfStop(next) },
     spareMinutes,
-    confirmedPreferences,
-    budgetPerPerson,
-    excludePlaceIds,
-    timeZone,
+    confirmedPreferences: ctx.preferences,
+    budgetPerPerson: budgetLeftOnDay(ctx.budget, ctx.stops, prev.day),
+    excludePlaceIds: ctx.stops.map((s) => s.placeId),
+    dayMeals: mealTimes(ctx.stops, prev.day),
+    timeZone: ctx.timeZone,
   });
 
   if (candidates.length === 0) {
@@ -183,12 +188,7 @@ async function runGapFillForPair(
   }
 
   const best = candidates[0];
-  // Up to two alternatives, only when genuinely distinct (different category
-  // or a meaningfully different price point) — 1-3-1 pattern, no choice overload.
-  const alternatives = candidates
-    .slice(1)
-    .filter((c) => c.category !== best.category || Math.abs((c.costPerPerson ?? 0) - (best.costPerPerson ?? 0)) >= 10)
-    .slice(0, 2);
+  const alternatives = pickAlternatives(candidates);
 
   const recommendation: Omit<TripRecommendation, "id"> = {
     type: "gap_fill",
@@ -201,6 +201,9 @@ async function runGapFillForPair(
       lng: best.lng,
       costPerPerson: best.costPerPerson,
       detourMinutes: best.detourMinutes,
+      toMinutes: best.toMinutes,
+      fromMinutes: best.fromMinutes,
+      visitMinutes: best.visitMinutes,
       rating: best.rating,
       reviewCount: best.reviewCount,
       providerAttribution: best.providerAttribution ?? null,
@@ -218,7 +221,7 @@ async function runGapFillForPair(
       })),
     },
     explanation: [
-      `You have about ${spareMinutes < 90 ? `${Math.round(spareMinutes)} free minutes` : `${Math.round(spareMinutes / 60)} free hours`} between ${prev.name} and ${next.name}.`,
+      `You have ${freeTime(spareMinutes)} between ${prev.name} and ${next.name}`,
       ...best.reasons,
     ],
     relatedStopIds: [prev.id, next.id],
@@ -230,10 +233,11 @@ async function runGapFillForPair(
   };
 
   if (!(await writePairRecommendation(tripId, recId, prev, next, recommendation))) return;
+  if (existing.data()?.recommendation?.placeId === best.placeId) return; // same offer, already announced
 
   await postAgentMessage(
     tripId,
-    `${recId}-msg`,
+    `${recId}-${best.placeId}-msg`,
     () =>
       withOptionalGrokCommentary({
         eventType: "gap_fill",
@@ -272,15 +276,8 @@ async function runGapFillForPair(
  * false whenever the sunset feature doesn't apply or found nothing worth
  * suggesting, so the caller falls back to the normal gap-fill path.
  */
-async function runSunsetSuggestionForPair(
-  tripId: string,
-  prev: TripStop,
-  dinner: TripStop,
-  spareMinutes: number,
-  planVersion: number,
-  excludePlaceIds: string[],
-  timeZone: string,
-): Promise<boolean> {
+async function runSunsetSuggestionForPair(ctx: PlanContext, prev: TripStop, dinner: TripStop, spareMinutes: number): Promise<boolean> {
+  const { tripId, planVersion, timeZone } = ctx;
   const recId = `rec-sunset-${dinner.id}`;
   const recRef = db().collection(`trips/${tripId}/recommendations`).doc(recId);
   const existing = await recRef.get();
@@ -306,7 +303,9 @@ async function runSunsetSuggestionForPair(
     prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime },
     dinner: { lat: dinner.lat, lng: dinner.lng, startTime: dinner.startTime },
     spareMinutes,
-    excludePlaceIds,
+    excludePlaceIds: ctx.stops.map((s) => s.placeId),
+    confirmedPreferences: ctx.preferences,
+    budgetPerPerson: budgetLeftOnDay(ctx.budget, ctx.stops, prev.day),
   });
   if (candidates.length === 0) {
     await dismissPairRecommendations(tripId, prev, dinner, ["sunset"]);
@@ -326,6 +325,9 @@ async function runSunsetSuggestionForPair(
       lng: best.lng,
       costPerPerson: best.costPerPerson,
       detourMinutes: best.detourMinutes,
+      toMinutes: best.toMinutes,
+      fromMinutes: best.fromMinutes,
+      sunsetAt: sunset.toISOString(),
       rating: best.rating,
       reviewCount: best.reviewCount,
       providerAttribution: best.providerAttribution ?? null,
@@ -369,6 +371,86 @@ async function runSunsetSuggestionForPair(
   return true;
 }
 
+async function loadPreferences(tripId: string): Promise<TripPreference[]> {
+  const snap = await db().collection(`trips/${tripId}/preferences`).get();
+  return snap.docs.map((d) => ({ ...(d.data() as TripPreference), id: d.id }));
+}
+
+/** Travel, conflicts and the one best offer for each of these connections. */
+async function checkPairs(ctx: PlanContext, pairs: Array<[TripStop, TripStop]>): Promise<void> {
+  const minGap = minGapMinutes(ctx.pace, config.minGapFillSpareMinutes);
+  const walkLimit = maxWalkMinutes(ctx.preferences);
+  for (const [prev, next] of pairs) {
+    const result = await checkAndWriteConflict(ctx.tripId, prev, next, ctx.planVersion, walkLimit);
+    if (!result) continue;
+    if (!result.feasible || result.spareMinutes < minGap) {
+      await dismissPairRecommendations(ctx.tripId, prev, next, result.feasible ? ["gap_fill"] : ["gap_fill", "sunset"]);
+    }
+    if (!result.feasible) continue;
+
+    // There's no "dinner" category; the sunset check only ever matches evening meals.
+    if (next.category === "meal" && (await runSunsetSuggestionForPair(ctx, prev, next, result.spareMinutes))) continue;
+    if (result.spareMinutes >= minGap) await runGapFillForPair(ctx, prev, next, result.spareMinutes);
+  }
+}
+
+function planContext(tripId: string, trip: FirebaseFirestore.DocumentData, stops: TripStop[], preferences: TripPreference[]): PlanContext {
+  return {
+    tripId, stops, preferences,
+    planVersion: trip.activePlanVersion ?? 1,
+    timeZone: trip.timeZone ?? DEFAULT_TIME_ZONE,
+    pace: trip.settings?.pace,
+    budget: dailyBudget(trip.settings, preferences),
+  };
+}
+
+/**
+ * Someone confirmed or withdrew a preference, so every open suggestion gets
+ * another look: offers and nearby places that now break a rule go away, better
+ * ones replace them, and the budget and ride options follow the new limits.
+ */
+export const onPreferenceChanged = onDocumentWritten("trips/{tripId}/preferences/{preferenceId}", async (event) => {
+  const { tripId, preferenceId } = event.params as { tripId: string; preferenceId: string };
+  const before = event.data?.before.data();
+  const after = event.data?.after.data();
+  const counts = (p: typeof before) => p?.status === "confirmed";
+  if (counts(before) === counts(after) && (!counts(after) || (before!.value === after!.value && before!.category === after!.category))) return;
+
+  // The onboarding questions save several at once. Only the last one does the work.
+  const order = (p: { updatedAt?: unknown }, id: string) => `${String(toJsDate(p.updatedAt)?.getTime() ?? 0).padStart(15, "0")}:${id}`;
+  const superseded = (list: TripPreference[]) => after && list.some((p) => p.status === "confirmed" && order(p, p.id) > order(after, preferenceId));
+  if (superseded(await loadPreferences(tripId))) return;
+  await sleep(300);
+  const preferences = await loadPreferences(tripId);
+  if (superseded(preferences)) return;
+
+  try {
+    const trip = (await db().collection("trips").doc(tripId).get()).data();
+    if (!trip) return;
+    const [stopsSnap, pollsSnap] = await Promise.all([
+      db().collection(`trips/${tripId}/stops`).get(),
+      db().collection(`trips/${tripId}/polls`).where("status", "==", "open").get(),
+    ]);
+    const cap = rideCap(preferences);
+    for (const doc of pollsSnap.docs) {
+      const poll = doc.data() as TripPoll;
+      if (poll.category !== "transport") continue;
+      const { options, recommendedOptionId } = applyRideCap(poll, cap);
+      if (JSON.stringify(options) !== JSON.stringify(poll.options)) await doc.ref.update({ options, recommendedOptionId });
+    }
+
+    const stops = stopsSnap.docs.map((d) => convertStop(d.data(), d.id)).filter((s) => s.status !== "rejected");
+    const ctx = planContext(tripId, trip, stops, preferences);
+    await checkPairs(ctx, getAdjacentPairs(stops));
+    await writeAnalysis(tripId);
+    if (trip.destinationLat != null && trip.destinationLng != null) {
+      await refreshSuggestions({ tripId, center: { lat: trip.destinationLat, lng: trip.destinationLng }, confirmedPreferences: preferences, budgetPerPerson: ctx.budget });
+    }
+  } catch (err) {
+    logger.error("onPreferenceChanged: refresh failed", { tripId, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 export const checkNeighborConflicts = onDocumentWritten(
   "trips/{tripId}/stops/{stopId}",
   async (event) => {
@@ -388,7 +470,6 @@ export const checkNeighborConflicts = onDocumentWritten(
       const tripSnap = await db().collection("trips").doc(tripId).get();
       const trip = tripSnap.data();
       if (!trip) return;
-      const planVersion = trip.activePlanVersion ?? 1;
 
       const beforeStop = beforeExists ? convertStop(beforeSnap!.data()!, stopId) : null;
       const allStops = await db().runTransaction(async (tx) => {
@@ -414,29 +495,8 @@ export const checkNeighborConflicts = onDocumentWritten(
       });
       // Coalesce new-position checks, but retain bridges left on earlier days.
       const pairs = getAffectedPairs(allStops, beforeStop, stopId).filter(([a, b]) => !superseded || (a.id !== stopId && b.id !== stopId));
-      const excludePlaceIds = allStops.map((s) => s.placeId);
-      const timeZone = trip.timeZone ?? DEFAULT_TIME_ZONE;
-
-      for (const [prev, next] of pairs) {
-        const result = await checkAndWriteConflict(tripId, prev, next, planVersion);
-        if (!result) continue;
-        if (!result.feasible || result.spareMinutes < config.minGapFillSpareMinutes) {
-          const types = !result.feasible ? ["gap_fill", "sunset"] : ["gap_fill"];
-          await dismissPairRecommendations(tripId, prev, next, types);
-        }
-        if (!result.feasible) continue;
-
-        // "meal" is the closest stop category to "dinner" (SPEC.md has no
-        // separate dinner category) — the sunset-timing check inside
-        // naturally self-limits to evening meals since lunch stops almost
-        // never fall within 90 minutes of sunset.
-        const sunsetHandled =
-          next.category === "meal" &&
-          (await runSunsetSuggestionForPair(tripId, prev, next, result.spareMinutes, planVersion, excludePlaceIds, timeZone));
-        if (sunsetHandled) continue;
-
-        await runGapFillForPair(tripId, prev, next, result.spareMinutes, planVersion, excludePlaceIds, timeZone);
-      }
+      const ctx = planContext(tripId, trip, allStops, await loadPreferences(tripId));
+      await checkPairs(ctx, pairs);
 
       await writeAnalysis(tripId);
 
@@ -449,16 +509,12 @@ export const checkNeighborConflicts = onDocumentWritten(
       if (!beforeExists && afterExists) {
         const newStop = freshSnap.data();
         if (newStop?.lat != null && newStop?.lng != null) {
-          const prefsSnap = await db().collection(`trips/${tripId}/preferences`).get();
-          const confirmedPreferences = prefsSnap.docs.map(
-            (d) => ({ ...(d.data() as TripPreference), id: d.id }),
-          );
           await populateSuggestionsNearCenter({
             tripId,
             center: { lat: newStop.lat, lng: newStop.lng },
             sourceStopId: stopId,
-            confirmedPreferences,
-            budgetPerPerson: trip.settings?.budgetPerPerson ?? null,
+            confirmedPreferences: ctx.preferences,
+            budgetPerPerson: ctx.budget,
           });
         }
       }

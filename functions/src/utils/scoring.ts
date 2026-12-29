@@ -1,16 +1,7 @@
-/**
- * Deterministic scoring utilities — docs/SPEC.md Section 21.
- *
- * DUPLICATION NOTE: this is a server-side port of src/lib/scoring.ts. Cloud
- * Functions deploy only the functions/ package (no cross-package imports),
- * the same constraint documented for shared/tripTypes.ts vs
- * functions/src/types/tripTypes.ts. src/lib/scoring.ts is the source of
- * truth for the scoring *formulas*; if you change weights/behavior there,
- * port the same change here so client-side optimistic previews and
- * server-side authoritative scores never disagree.
- */
+/** Deterministic scoring utilities — docs/SPEC.md Section 21. Shared with the browser demo. */
 import type { TripPreference } from "../types/tripTypes";
 import { getHour } from "./dateTime";
+import { interestStrength } from "../services/analysis/placeFit";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -70,29 +61,24 @@ export function getPreferenceFitScore(input: {
   startTime?: Date;
   timeZone?: string;
 }): number {
-  let score = 50; // neutral baseline
-
   const confirmed = input.confirmedPreferences.filter((p) => p.status === "confirmed");
+  const wants = confirmed.filter((p) => p.category === "interest");
+  let score = 50; // nobody has said what they like yet
+  if (wants.length > 0) {
+    // Fit is only 15% of a ranking, so use the whole scale: a match has to outweigh a tenth of a star.
+    const matched = interestStrength(input.categories, confirmed);
+    score = matched > 0 ? 65 + 35 * matched : 25;
+  }
 
   for (const pref of confirmed) {
-    const label = String(pref.value).toLowerCase();
-    const matchesCategory = input.categories.some((c) => c.toLowerCase().includes(label));
-
-    if (pref.category === "interest" && matchesCategory) {
-      score += 15 * pref.strength;
-    }
-    if (pref.category === "constraint") {
-      if (label === "no_early_mornings" && input.startTime && getHour(input.startTime, input.timeZone) < 9) {
-        score -= 30 * pref.strength;
-      }
+    if (pref.category === "constraint" && pref.value === "no_early_mornings" && input.startTime && getHour(input.startTime, input.timeZone) < 9) {
+      score -= 30 * pref.strength;
     }
   }
 
-  if (input.budgetPerPerson != null && input.estimatedCostPerPerson != null) {
+  if (input.budgetPerPerson != null && input.budgetPerPerson > 0 && input.estimatedCostPerPerson != null) {
     const ratio = input.estimatedCostPerPerson / input.budgetPerPerson;
-    if (ratio > 1) {
-      score -= clamp((ratio - 1) * 100, 0, 40);
-    }
+    if (ratio > 1) score -= clamp((ratio - 1) * 100, 0, 40);
   }
 
   return Math.round(clamp(score, 0, 100));

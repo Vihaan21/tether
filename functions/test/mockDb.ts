@@ -38,7 +38,7 @@ export class MockDb {
   }
   batch() {
     const writes: Array<() => void> = [];
-    return { set: (ref: any, data: Data, options?: { merge?: boolean }) => writes.push(() => this.write(ref.path, data, options?.merge)), update: (ref: any, data: Data) => writes.push(() => this.write(ref.path, data, true)), commit: async () => { writes.forEach((f) => f()); } };
+    return { set: (ref: any, data: Data, options?: { merge?: boolean }) => writes.push(() => this.write(ref.path, data, options?.merge)), update: (ref: any, data: Data) => writes.push(() => this.write(ref.path, data, true)), delete: (ref: any) => writes.push(() => { this.records.delete(ref.path); }), commit: async () => { writes.forEach((f) => f()); } };
   }
   async runTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
     this.transactionCalls++;

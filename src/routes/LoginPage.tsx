@@ -65,7 +65,7 @@ export default function LoginPage() {
   const link = "font-semibold text-primary hover:text-primary-hover";
 
   return (
-    <div className="mx-auto flex min-h-full max-w-sm flex-col px-5 py-6">
+    <main className="mx-auto flex min-h-full max-w-sm flex-col px-5 py-6">
       <Link to="/" className="w-fit rounded-md">
         <Logo />
       </Link>
@@ -160,7 +160,7 @@ export default function LoginPage() {
       <p className="text-sm text-text-muted">
         Tether reads messages in a trip room only while the group has listening switched on. Anyone in the room can turn it off.
       </p>
-    </div>
+    </main>
   );
 }
 

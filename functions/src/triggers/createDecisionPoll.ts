@@ -4,7 +4,8 @@ import { db, postAgentMessage } from "../utils/firestoreHelpers";
 import { pollCreatedMessage, pollResolvedMessage } from "../services/commentary/thirdFriendMessages";
 import { withOptionalGrokCommentary } from "../services/commentary/grokCommentary";
 import { writeAnalysis } from "./calculateBudgetSummary";
-import { STANDARD_TRANSPORT_POLL, priceTransportPoll, shouldCreateTransportPoll, resolvePollOutcome, transportModeForOption } from "../services/analysis/transportPoll";
+import { rideCap } from "../services/analysis/placeFit";
+import { STANDARD_TRANSPORT_POLL, applyRideCap, priceTransportPoll, shouldCreateTransportPoll, resolvePollOutcome, transportModeForOption } from "../services/analysis/transportPoll";
 import { getAdjacentPairs } from "../services/analysis/planPairs";
 import type { TripPoll, TripPreference, TripStop, PollVote } from "../types/tripTypes";
 
@@ -21,7 +22,8 @@ export const createDecisionPoll = onDocumentWritten("trips/{tripId}/preferences/
   const pref = event.data?.after.data();
   if (!pref || pref.category !== "transport" || pref.status !== "confirmed") return;
   const prefsSnap = await db().collection(`trips/${tripId}/preferences`).get();
-  if (!shouldCreateTransportPoll(prefsSnap.docs.map((d) => d.data() as TripPreference))) return;
+  const preferences = prefsSnap.docs.map((d) => d.data() as TripPreference);
+  if (!shouldCreateTransportPoll(preferences)) return;
   const pollId = "poll-transport-auto";
   const pollRef = db().collection(`trips/${tripId}/polls`).doc(pollId);
   const created = await db().runTransaction(async (tx) => {
@@ -31,7 +33,7 @@ export const createDecisionPoll = onDocumentWritten("trips/{tripId}/preferences/
     ]);
     if (!existing.empty) return false;
     const pair = getAdjacentPairs(stopsFromDocs(stopsSnap.docs))[0];
-    const quoted = pair ? priceTransportPoll(STANDARD_TRANSPORT_POLL, pair[0], pair[1]) : STANDARD_TRANSPORT_POLL;
+    const quoted = applyRideCap(pair ? priceTransportPoll(STANDARD_TRANSPORT_POLL, pair[0], pair[1]) : STANDARD_TRANSPORT_POLL, rideCap(preferences));
     tx.set(pollRef, { ...quoted, ...(pair ? { relatedStopIds: pair.map((s) => s.id) } : {}), createdAt: FieldValue.serverTimestamp() });
     return true;
   });

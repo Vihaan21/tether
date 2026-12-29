@@ -36,6 +36,27 @@ localStorage, and syncs between tabs.
 - The budget compared a whole trip's cost to a per-day limit.
 - User profiles stored email addresses that any signed-in user could read.
 
+**Recommendations.** Scenario tests were written first and 40 of 56 failed.
+`services/analysis/placeFit.ts` now holds one set of rules for gap filling, the
+nearby list and sunset stops.
+
+- A confirmed daily budget had no effect on real trips. Nothing copied it from the
+  preference to the trip. It now applies, and gap filling uses what's left that day.
+- "Limited walking", "no nightlife" and ride price caps were heard but ignored.
+- Onboarding answers such as "outdoors" didn't affect scores.
+- Offers and nearby places didn't change when a preference was confirmed
+  (`onPreferenceChanged` does this now).
+- "No museums" was heard as liking museums, and "$200 a night" as a daily budget.
+- Sunset times are calculated for the actual place instead of a New York curve.
+
+**Production map.** Bundling MapLibre's worker broke it, so built sites showed an
+empty map while `npm run dev` looked fine. The worker now ships unmodified.
+
+**Limits.** Gluten-free, halal and kosher can't be checked with the data available,
+so food suggestions say to check. Unknown opening hours use typical hours for that
+kind of place. The local emulator runs triggers one at a time and reloads them after
+any edit in `functions/`, so the first actions after an edit can take 20 seconds.
+
 **Map.** Mapbox was replaced by MapLibre with OpenFreeMap tiles, which need no key.
 
 **Not verified.** The Grok, Google and Mapbox calls have automated tests against

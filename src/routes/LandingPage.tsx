@@ -25,7 +25,8 @@ export default function LandingPage() {
         )}
       </header>
 
-      <main className="mt-12 grid items-start gap-x-16 gap-y-14 lg:mt-16 lg:grid-cols-[minmax(0,1fr)_420px]">
+      <main>
+      <div className="mt-12 grid items-start gap-x-16 gap-y-14 lg:mt-16 lg:grid-cols-[minmax(0,1fr)_420px]">
         <div>
           <h1 className="max-w-[13ch] text-5xl font-extrabold leading-[1.02] tracking-[-0.03em] sm:text-6xl">
             Your group chat already planned the trip
@@ -62,7 +63,7 @@ export default function LandingPage() {
               : "Dinner is across the river. This one's live, so go ahead and fix it."}
           </p>
         </section>
-      </main>
+      </div>
 
       <section className="mt-20 grid gap-x-12 gap-y-8 border-t border-border pt-10 md:grid-cols-3">
         <div>
@@ -84,6 +85,7 @@ export default function LandingPage() {
           </p>
         </div>
       </section>
+      </main>
     </div>
   );
 }

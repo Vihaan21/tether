@@ -11,8 +11,6 @@ export default defineConfig({
       "@shared": path.resolve(__dirname, "./shared"),
     },
   },
-  // MapLibre's worker is an ES module with its own imports.
-  worker: { format: "es" },
   build: {
     // MapLibre is about 1 MB on its own. It loads only inside a trip, after the page is usable.
     chunkSizeWarningLimit: 1100,

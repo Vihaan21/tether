@@ -258,6 +258,11 @@ export type TripSuggestion = {
   placeId: string;
   name: string;
   category: string;
+  /** Every kind of place it counts as; `category` is the main one. */
+  categories?: string[];
+  servesVegetarianFood?: boolean | null;
+  /** Why it suits this group, in plain words. */
+  fitReasons?: string[];
   lat: number;
   lng: number;
   rating: number | null;

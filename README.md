@@ -37,6 +37,19 @@ scripted. Trips you create with an account use Firebase and sync between people.
 | Fill | Places near a long gap are filtered by hard constraints, then scored on fit, quality and detour | [`gapFillScoring.ts`](functions/src/services/analysis/gapFillScoring.ts) |
 | Decide | A poll opens only when members want different things, with one recommended option | [`transportPoll.ts`](functions/src/services/analysis/transportPoll.ts) |
 
+### What makes a suggestion good
+
+Anything that breaks a confirmed rule is dropped first: diet, things the group
+ruled out, what's left of that day's budget, opening hours, walking limits and
+the time available. What remains is ranked on rating (45%), detour (25%), number
+of reviews (15%) and fit with what people asked for (15%). Then context counts:
+no second lunch, no second museum in a row, no park after dark. Confirming a new
+preference re-checks every open suggestion.
+
+[`recommendations.test.ts`](functions/test/recommendations.test.ts) describes
+groups and checks who gets what. [`extraction.test.ts`](functions/test/extraction.test.ts)
+covers what Tether should and shouldn't hear.
+
 Some decisions behind it:
 
 - **The language model only reads chat.** Travel time, cost, scoring and votes
@@ -58,7 +71,7 @@ React client ── Firestore listeners ──▶ trips/{id}/messages, stops, po
                                        Cloud Functions
                                               │ interfaces with fallbacks
                                               ▼
-                          Grok · Google Places · Google Routes · sunset times
+                          Grok · Google Places · Google Routes
 ```
 
 Built with React, TypeScript, Vite, Tailwind, dnd-kit, MapLibre, Firebase

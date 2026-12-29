@@ -14,7 +14,9 @@ export type PlaceCandidate = {
   reviewCount?: number | null;
   priceLevel?: number | null;
   estimatedCostPerPerson?: number | null;
+  /** null or missing when the provider doesn't know. */
   openAtRequestedTime?: boolean | null;
+  servesVegetarianFood?: boolean | null;
   providerAttribution?: string | null;
   providerUrl?: string | null;
   imageUrl?: string | null;

@@ -80,6 +80,13 @@ export function conflictResolvedMessage(input: { fromName: string; toName: strin
 // 12.3 Gap-fill messages
 // ---------------------------------------------------------------------------
 
+/** "about 3 hours free", rounded down so it never promises time you don't have. */
+export function freeTime(minutes: number): string {
+  if (minutes < 60) return `about ${Math.floor(minutes / 5) * 5} minutes free`;
+  const halves = Math.floor(minutes / 30) / 2;
+  return `about ${halves === 1 ? "an hour" : `${halves} hours`} free`;
+}
+
 export function gapFillMessage(input: {
   spareMinutes: number;
   fromName: string;
@@ -89,10 +96,12 @@ export function gapFillMessage(input: {
   idempotencyKey: string;
 }): string {
   const { spareMinutes, fromName, toName, placeName, detourMinutes, idempotencyKey } = input;
+  const free = freeTime(spareMinutes);
+  const travel = detourMinutes <= 5 ? "It's on your way." : `It adds about ${detourMinutes} minutes of travel.`;
   return pick(
     [
-      `You have about ${spareMinutes} free minutes between ${fromName} and ${toName}. I found ${placeName}: well-rated and only a ${detourMinutes}-minute detour from your route.`,
-      `There's a ${spareMinutes}-minute gap before ${toName}. ${placeName} is close by (~${detourMinutes} min detour) and fits the group's taste.`,
+      `You have ${free} between ${fromName} and ${toName}. How about ${placeName}? ${travel}`,
+      `There's room before ${toName}, ${free}. I'd go to ${placeName}. ${travel}`,
     ],
     idempotencyKey,
   );

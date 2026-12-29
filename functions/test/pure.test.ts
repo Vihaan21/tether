@@ -75,7 +75,7 @@ describe("gap fill and suggestion scoring", () => {
   it("drops planned and known-closed places before requesting detour routes; preserves attribution", async () => {
     const searchCandidates = vi.fn(async () => [place("planned"), place("closed", { openAtRequestedTime: false }), place("new", { providerAttribution: "Google Places", providerUrl: "https://maps.google.com/example" })]);
     const getTravelTime = vi.fn(async () => ({ durationMinutes: 5, provider: "mock" as const, reliability: "high" as const }));
-    const result = await scoreGapFill({ prev: { lat: 0, lng: 0, endTime: new Date() }, next: { lat: 0, lng: 0, startTime: new Date() }, spareMinutes: 90, confirmedPreferences: [], budgetPerPerson: 30, excludePlaceIds: ["planned"] }, { places: { searchCandidates, getPlace: async () => null }, routing: { getTravelTime } });
+    const result = await scoreGapFill({ prev: { lat: 0, lng: 0, endTime: new Date(2026, 6, 11, 13) }, next: { lat: 0, lng: 0, startTime: new Date(2026, 6, 11, 15) }, spareMinutes: 90, confirmedPreferences: [], budgetPerPerson: 30, excludePlaceIds: ["planned"] }, { places: { searchCandidates, getPlace: async () => null }, routing: { getTravelTime } });
     expect(result.map((r) => r.placeId)).toEqual(["new"]); expect(getTravelTime).toHaveBeenCalledTimes(3);
     expect(result[0]).toMatchObject({ providerAttribution: "Google Places", providerUrl: "https://maps.google.com/example" });
     expect(result[0].reasons.length).toBeGreaterThanOrEqual(2);
@@ -83,7 +83,7 @@ describe("gap fill and suggestion scoring", () => {
   it("maps categories to valid stop categories and derives search interests", () => {
     expect(mapToStopCategory(["food"])).toBe("meal"); expect(mapToStopCategory(["italian_restaurant"])).toBe("meal");
     expect(mapToStopCategory(["museum"])).toBe("activity"); expect(mapToStopCategory(["untrusted"])).toBe("activity");
-    expect(deriveSearchCategories([pref("local_cuisine"), pref("outdoors"), pref("shopping", "interest", "dismissed")])).toEqual(["food", "outdoor"]);
+    expect(deriveSearchCategories([pref("local_cuisine"), pref("outdoors"), pref("shopping", "interest", "dismissed")])).toEqual(["food", "outdoor", "activity"]);
     expect(deriveSearchCategories([]).length).toBeGreaterThan(1);
   });
   it("deduplicates and ranks a bounded shortlist within budget", () => {
@@ -179,7 +179,7 @@ it("keeps browser-imported modules and their runtime dependency graph free of se
 it("filters explicit dietary constraints even with an injected places provider", async () => {
   const searchCandidates = async () => [place("steak", { name: "Steak House" }), place("veggie", { name: "Vegetarian Cafe" })];
   const getTravelTime = async () => ({ durationMinutes: 5, reliability: "high" as const, provider: "mock" as const });
-  const result = await scoreGapFill({ prev: { lat: 0, lng: 0, endTime: new Date() }, next: { lat: 0, lng: 0, startTime: new Date() }, spareMinutes: 90, confirmedPreferences: [pref("vegan", "constraint")], budgetPerPerson: 100 }, { places: { searchCandidates, getPlace: async () => null }, routing: { getTravelTime } });
+  const result = await scoreGapFill({ prev: { lat: 0, lng: 0, endTime: new Date(2026, 6, 11, 13) }, next: { lat: 0, lng: 0, startTime: new Date(2026, 6, 11, 15) }, spareMinutes: 90, confirmedPreferences: [pref("vegan", "constraint")], budgetPerPerson: 100 }, { places: { searchCandidates, getPlace: async () => null }, routing: { getTravelTime } });
   expect(result.map((p) => p.placeId)).toEqual(["veggie"]);
 });
 it("treats no early mornings as a gap-fill constraint in the destination zone", async () => {

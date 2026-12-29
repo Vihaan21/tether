@@ -6,18 +6,21 @@ export const CATEGORY_TO_GOOGLE_TYPES: Record<string, string[]> = {
   activity: ["tourist_attraction", "museum", "art_gallery", "aquarium", "zoo"],
   museum: ["museum", "art_gallery"],
   outdoor: ["park", "hiking_area", "botanical_garden", "beach"],
-  scenic: ["park", "tourist_attraction", "botanical_garden"],
+  scenic: ["observation_deck", "scenic_spot", "park", "botanical_garden"],
   shopping: ["shopping_mall", "clothing_store", "department_store", "book_store"],
-  market: ["supermarket", "grocery_store", "food_court"],
+  market: ["market", "farmers_market", "flea_market", "food_court"],
+  nightlife: ["bar", "night_club", "live_music_venue", "wine_bar"],
 };
 export function normalizePlaceCategories(types: string[], primaryType?: string): string[] {
   function map(type: string): string[] {
     if (type.includes("museum") || type === "art_gallery") return ["museum", "activity"];
-    if (["supermarket", "grocery_store", "market"].includes(type)) return ["market", "food", "shopping"];
-    if (type.includes("restaurant") || ["food", "food_court", "cafe", "coffee_shop", "bakery", "bar", "ice_cream_shop"].includes(type)) return ["food"];
+    if (["market", "farmers_market", "flea_market"].includes(type)) return ["market", "shopping"];
+    if (["supermarket", "grocery_store"].includes(type)) return ["shopping", "food"];
+    if (["bar", "night_club", "live_music_venue", "wine_bar", "pub"].includes(type)) return ["nightlife"];
+    if (type.includes("restaurant") || ["food", "food_court", "cafe", "coffee_shop", "bakery", "ice_cream_shop"].includes(type)) return ["food"];
     if (["park", "hiking_area", "botanical_garden", "beach", "national_park", "garden"].includes(type)) return ["outdoor", "scenic", "activity"];
     if (type.endsWith("_store") || ["shopping_mall", "shopping"].includes(type)) return ["shopping"];
-    if (type === "observation_deck" || type === "scenic") return ["scenic", "activity"];
+    if (["observation_deck", "scenic_spot", "scenic"].includes(type)) return ["scenic", "activity"];
     if (["tourist_attraction", "aquarium", "zoo", "amusement_park", "activity"].includes(type)) return ["activity"];
     return [];
   }
@@ -52,14 +55,16 @@ export function isOpenAt(hours: OpeningHours | undefined, utcOffsetMinutes: numb
 
 export function violatesDietaryConstraint(types: string[], name: string, constraints: string[]): boolean {
   if (!constraints.some((c) => /vegetarian|vegan/i.test(c))) return false;
-  return /steak|barbecue|bbq|seafood|chicken|hamburger|butcher|korean_bbq|meat/i.test([...types, name].join(" "));
+  const text = [...types, name].join(" ");
+  if (/vegetarian|vegan|plant.?based/i.test(text)) return false;
+  return /steak|barbecue|bbq|seafood|chicken|hamburger|burger|butcher|delicatessen|kebab|lobster|oyster|\bwings\b|meat(?!less)/i.test(text);
 }
 
 export type GooglePlace = {
   id?: string; displayName?: { text?: string }; rating?: number; userRatingCount?: number;
   priceLevel?: string; location?: { latitude?: number; longitude?: number };
   googleMapsUri?: string; types?: string[]; primaryType?: string;
-  regularOpeningHours?: OpeningHours; utcOffsetMinutes?: number;
+  regularOpeningHours?: OpeningHours; utcOffsetMinutes?: number; servesVegetarianFood?: boolean;
 };
 const PRICE_LEVEL: Record<string, number> = { PRICE_LEVEL_FREE: 0, PRICE_LEVEL_INEXPENSIVE: 1, PRICE_LEVEL_MODERATE: 2, PRICE_LEVEL_EXPENSIVE: 3, PRICE_LEVEL_VERY_EXPENSIVE: 4 };
 export function toPlaceCandidate(place: GooglePlace, requestedTime?: Date): PlaceCandidate | null {
@@ -71,6 +76,7 @@ export function toPlaceCandidate(place: GooglePlace, requestedTime?: Date): Plac
     categories: normalizePlaceCategories(place.types ?? [], place.primaryType), lat, lng,
     rating: place.rating ?? null, reviewCount: place.userRatingCount ?? null, priceLevel,
     estimatedCostPerPerson: priceLevel == null ? null : priceLevel * 15,
+    servesVegetarianFood: place.servesVegetarianFood ?? null,
     openAtRequestedTime: isOpenAt(place.regularOpeningHours, place.utcOffsetMinutes, requestedTime),
     providerAttribution: "Google Places", providerUrl: place.googleMapsUri ?? null, imageUrl: null,
   };

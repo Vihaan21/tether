@@ -75,7 +75,12 @@ export const extractPreferencesOnMessageWrite = onDocumentCreated(
         return;
       }
 
-      const { intents } = parsed.data;
+      // Saying "great food" twice shouldn't ask for the same thing twice.
+      const knownSnap = await db().collection(`trips/${tripId}/preferences`).where("status", "!=", "dismissed").get();
+      const known = new Set(
+        knownSnap.docs.filter((d) => d.data().sourceMessageId !== messageId).map((d) => `${d.data().category}:${d.data().value}`),
+      );
+      const intents = parsed.data.intents.filter((i) => !known.has(`${i.category}:${i.value}`));
 
       const batch = db().batch();
       intents.forEach((intent, index) => {

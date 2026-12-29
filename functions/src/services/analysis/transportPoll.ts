@@ -87,6 +87,17 @@ type Point = { lat: number; lng: number };
  * Quotes each option for the actual leg, using the same travel model that
  * plans it. What the group votes on is then what the plan shows afterwards.
  */
+/** Blocks rides over a confirmed price cap, and moves the pick if it was one of them. */
+export function applyRideCap<T extends Pick<TripPoll, "options" | "recommendedOptionId">>(poll: T, cap: number | null): T {
+  const options = poll.options.map((o) => {
+    const over = cap != null && o.costPerPerson != null && o.costPerPerson > cap;
+    return { ...o, isBlocked: over, blockReason: over ? `Over your $${cap} limit for a ride` : null };
+  });
+  const open = options.filter((o) => !o.isBlocked).sort((a, b) => (a.costPerPerson ?? 0) - (b.costPerPerson ?? 0));
+  const keep = open.some((o) => o.id === poll.recommendedOptionId) || open.length === 0;
+  return { ...poll, options, recommendedOptionId: keep ? poll.recommendedOptionId : open[0].id };
+}
+
 export function priceTransportPoll<T extends Pick<TripPoll, "options">>(poll: T, from: Point, to: Point): T {
   const quote = (id: string) => {
     const mode = transportModeForOption(id);

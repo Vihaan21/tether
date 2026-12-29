@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { dayColor, stopsOnDay } from "../../lib/plan";
 import type { TripMapProps } from "./TripMap";
@@ -101,9 +101,11 @@ export default function LiveMap({
       el.setAttribute("aria-label", `Show ${s.name} in the plan`);
       el.title = s.name;
       const size = selected ? 24 : 18;
-      el.style.cssText = `width:${size}px;height:${size}px;padding:0;border-radius:50%;cursor:pointer;background:${
-        selected ? "#f5f9ff" : "#07111f"
-      };border:4px solid ${conflicted ? "#ff6b7a" : dayColor(s.day)};z-index:${selected ? 3 : conflicted ? 2 : 1}`;
+      // The dot is small; the button around it is big enough to tap.
+      el.style.cssText = `width:28px;height:28px;padding:0;border:0;background:none;display:grid;place-items:center;cursor:pointer;z-index:${selected ? 3 : conflicted ? 2 : 1}`;
+      const dot = document.createElement("span");
+      dot.style.cssText = `width:${size}px;height:${size}px;border-radius:50%;background:${selected ? "#f5f9ff" : "#07111f"};border:4px solid ${conflicted ? "#ff6b7a" : dayColor(s.day)}`;
+      el.append(dot);
       el.addEventListener("click", () => callbacks.current.onSelect(s.id));
       return new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map);
     });

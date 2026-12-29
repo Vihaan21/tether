@@ -1,30 +1,26 @@
-import { violatesDietaryConstraint } from "../places/placeModel";
-import { getHour } from "../../utils/dateTime";
 /**
- * Gap-fill candidate scoring — docs/SPEC.md Section 12.3 step 8.
+ * Picks a stop for free time between two others — docs/SPEC.md Section 12.3.
  *
- * Note: the weighted formula here (quality / routeEfficiency /
- * reviewConfidence / groupPreferenceFit as four independent terms) is
- * distinct from the Section 15 "Tether Fit Score" (Q = 0.45R + 0.25V +
- * 0.15S + 0.15F, exposed as getQualityScore in utils/scoring.ts) — Section
- * 12.3 explicitly separates reviewConfidence and preferenceFit into their
- * own top-level weighted terms rather than pre-blending them into a single
- * "quality" term, so this file computes rating/route/volume/preferenceFit
- * independently instead of reusing getQualityScore wholesale.
+ * Rules first: anything closed, over what's left of the day's budget, too far
+ * to fit, or against a confirmed constraint is dropped. The rest are ranked on
+ * the spec's weights (rating 45%, detour 25%, review volume 15%, group fit
+ * 15%), then nudged by context a good friend would notice: lunch at lunchtime,
+ * no second museum in a row.
  */
 import type { TripPreference } from "../../types/tripTypes";
-import type { PlaceCandidate } from "../places/placesProvider";
 import type { PlacesProvider } from "../places/placesProvider";
-import type { RoutingProvider } from "../routing/routingProvider";
-import { getRouteEfficiencyScore, getPreferenceFitScore } from "../../utils/scoring";
+import type { RouteRequest, RoutingProvider } from "../routing/routingProvider";
+import { getPreferenceFitScore, getRouteEfficiencyScore } from "../../utils/scoring";
+import { confirmedConstraints, fitReasons, isRuledOut, likelyOpen, maxWalkMinutes, minuteOfDay, TYPICAL_VISIT } from "./placeFit";
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const reviewVolumeConfidence = (count: number | null | undefined) => clamp((Math.log10((count ?? 0) + 1) / Math.log10(5000)) * 100, 0, 100);
 
-function reviewVolumeConfidence(reviewCount: number | null | undefined): number {
-  return clamp((Math.log10((reviewCount ?? 0) + 1) / Math.log10(5000)) * 100, 0, 100);
-}
+/** Time to settle in and leave again, on each side of a stop. The caller's spare time already allows for one. */
+const BUFFER_MINUTES = 10;
+const MIN_VISIT_MINUTES = 30;
+/** Under this, food next to a meal is eating twice. */
+const MEAL_SPACING_MINUTES = 240;
 
 export type GapFillCandidateResult = {
   placeId: string;
@@ -36,138 +32,126 @@ export type GapFillCandidateResult = {
   reviewCount: number | null;
   costPerPerson: number | null;
   detourMinutes: number;
+  toMinutes: number;
+  fromMinutes: number;
+  /** Longest single walk this stop adds; 0 when both hops go by transit. */
+  walkMinutes: number;
+  visitMinutes: number;
   score: number;
   reasons: string[];
   providerAttribution?: string | null;
   providerUrl?: string | null;
 };
 
+type Point = { lat: number; lng: number };
 export type GapFillInput = {
-  prev: { lat: number; lng: number; endTime: Date };
-  next: { lat: number; lng: number; startTime: Date };
+  prev: Point & { endTime: Date; category?: string };
+  next: Point & { startTime: Date; category?: string };
+  /** Free minutes after travel between the two stops and one buffer. */
   spareMinutes: number;
   confirmedPreferences: TripPreference[];
+  /** What is left of the day's budget per person, not the whole day's. */
   budgetPerPerson: number | null;
   excludePlaceIds?: string[];
+  /** When meals already in that day's plan start. */
+  dayMeals?: Date[];
   timeZone?: string;
 };
 
+/** Walks short hops and takes transit for the rest, like the plan itself does. */
+export async function quickestSensibleHop(routing: RoutingProvider, request: Omit<RouteRequest, "mode">, walkLimit: number): Promise<{ minutes: number; walk: number }> {
+  const walk = (await routing.getTravelTime({ ...request, mode: "walk" })).durationMinutes;
+  if (walk <= walkLimit) return { minutes: walk, walk };
+  return { minutes: (await routing.getTravelTime({ ...request, mode: "transit" })).durationMinutes, walk: 0 };
+}
+
 export async function scoreGapFill(input: GapFillInput, deps: { places: PlacesProvider; routing: RoutingProvider }): Promise<GapFillCandidateResult[]> {
-  const midpoint = {
-    lat: (input.prev.lat + input.next.lat) / 2,
-    lng: (input.prev.lng + input.next.lng) / 2,
-  };
+  const { prev, next, spareMinutes, confirmedPreferences: prefs, budgetPerPerson, timeZone } = input;
+  const constraints = confirmedConstraints(prefs);
+  if (constraints.includes("no_early_mornings") && minuteOfDay(prev.endTime, timeZone) < 540) return [];
 
-  const hardConstraints = input.confirmedPreferences
-    .filter((p) => p.category === "constraint" && p.status === "confirmed")
-    .map((p) => String(p.value));
-
-  const interestCategories = input.confirmedPreferences
-    .filter((p) => p.category === "interest" && p.status === "confirmed")
-    .map((p) => String(p.value).toLowerCase());
-
-  const candidates = await deps.places.searchCandidates({
-    center: midpoint,
-    categories: [], // don't hard-filter by category — score handles fit instead
+  const found = await deps.places.searchCandidates({
+    center: { lat: (prev.lat + next.lat) / 2, lng: (prev.lng + next.lng) / 2 },
+    categories: [], // scoring handles fit, so don't narrow the search
     radiusMeters: 4000,
-    requestedTime: input.prev.endTime,
+    requestedTime: prev.endTime,
     maxPriceLevel: null,
-    hardConstraints,
+    hardConstraints: constraints,
   });
+  const besideMeal = (prev.category === "meal" || next.category === "meal") && spareMinutes < MEAL_SPACING_MINUTES;
+  const candidates = found.filter((c) =>
+    !input.excludePlaceIds?.includes(c.placeId) &&
+    c.openAtRequestedTime !== false &&
+    !isRuledOut(c, prefs) &&
+    !(besideMeal && c.categories[0] === "food") &&
+    (budgetPerPerson == null || (c.estimatedCostPerPerson ?? 0) <= budgetPerPerson));
+  if (candidates.length === 0) return [];
 
-  const routingProvider = deps.routing;
-  const directRoute = await routingProvider.getTravelTime({
-    origin: input.prev,
-    destination: input.next,
-    mode: "walk",
-    departureTime: input.prev.endTime,
-  });
+  const walkLimit = maxWalkMinutes(prefs);
+  const hop = (origin: Point, destination: Point) =>
+    quickestSensibleHop(deps.routing, { origin: { lat: origin.lat, lng: origin.lng }, destination: { lat: destination.lat, lng: destination.lng }, departureTime: prev.endTime }, walkLimit);
+  const direct = await hop(prev, next);
 
-  const results: GapFillCandidateResult[] = [];
+  const scored = await Promise.all(candidates.map(async (c): Promise<GapFillCandidateResult | null> => {
+    const [to, from] = await Promise.all([hop(prev, c), hop(c, next)]);
+    const detour = Math.max(0, to.minutes + from.minutes - direct.minutes);
+    const main = c.categories[0] ?? "activity";
+    const visitMinutes = Math.floor(Math.min(TYPICAL_VISIT[main] ?? 60, spareMinutes - detour - BUFFER_MINUTES));
+    if (visitMinutes < (main === "museum" ? 60 : MIN_VISIT_MINUTES)) return null;
 
-  for (const candidate of candidates) {
-    if (input.excludePlaceIds?.includes(candidate.placeId) || candidate.openAtRequestedTime === false) continue;
-    if (violatesDietaryConstraint(candidate.categories, candidate.name, hardConstraints)) continue;
-    if (input.confirmedPreferences.some((p) => p.status === "confirmed" && p.category === "constraint" && p.value === "no_early_mornings") && getHour(input.prev.endTime, input.timeZone) < 9) continue;
-    const toCandidate = await routingProvider.getTravelTime({
-      origin: input.prev,
-      destination: { lat: candidate.lat, lng: candidate.lng },
-      mode: "walk",
-      departureTime: input.prev.endTime,
-    });
-    const fromCandidate = await routingProvider.getTravelTime({
-      origin: { lat: candidate.lat, lng: candidate.lng },
-      destination: input.next,
-      mode: "walk",
-      departureTime: input.prev.endTime,
-    });
-    const detourMinutes = Math.max(
-      0,
-      toCandidate.durationMinutes + fromCandidate.durationMinutes - directRoute.durationMinutes,
-    );
+    const arrive = new Date(prev.endTime.getTime() + (to.minutes + BUFFER_MINUTES) * 60000);
+    if (c.openAtRequestedTime !== true && !likelyOpen(c, arrive, visitMinutes, timeZone)) return null;
 
-    // Filter: must fit within the spare time (Section 12.3 step 7).
-    if (detourMinutes + candidateDurationMinutesEstimate() > input.spareMinutes) continue;
-    if (input.budgetPerPerson != null && (candidate.estimatedCostPerPerson ?? 0) > input.budgetPerPerson) {
-      continue;
-    }
-
-    const qualityTerm = candidate.rating != null ? clamp((candidate.rating / 5) * 100, 0, 100) : 50;
-    const routeEfficiencyTerm = getRouteEfficiencyScore({
-      detourMinutes,
-      spareTimeMinutes: input.spareMinutes,
-    });
-    const reviewConfidenceTerm = reviewVolumeConfidence(candidate.reviewCount);
-    const groupPreferenceFitTerm = getPreferenceFitScore({
-      categories: candidate.categories,
-      confirmedPreferences: input.confirmedPreferences,
-      estimatedCostPerPerson: candidate.estimatedCostPerPerson,
-      budgetPerPerson: input.budgetPerPerson,
-      startTime: input.prev.endTime,
-      timeZone: input.timeZone,
-    });
-
+    const missedMeal = main === "food" ? missingMeal(arrive, next.startTime, input.dayMeals ?? [], timeZone) : null;
+    const repeats = main !== "food" && [prev.category, next.category].includes(main);
     const score =
-      0.45 * qualityTerm + 0.25 * routeEfficiencyTerm + 0.15 * reviewConfidenceTerm + 0.15 * groupPreferenceFitTerm;
+      0.45 * (c.rating != null ? clamp((c.rating / 5) * 100, 0, 100) : 50) +
+      // Judged against an hour at most: having all afternoon free doesn't make a 40-minute detour pleasant.
+      0.25 * getRouteEfficiencyScore({ detourMinutes: detour, spareTimeMinutes: Math.min(spareMinutes, 60) }) +
+      0.15 * reviewVolumeConfidence(c.reviewCount) +
+      0.15 * getPreferenceFitScore({ categories: c.categories, confirmedPreferences: prefs, estimatedCostPerPerson: c.estimatedCostPerPerson, budgetPerPerson, startTime: arrive, timeZone }) +
+      (missedMeal ? 8 : 0) - (repeats ? 10 : 0);
 
-    const reasons = buildFitReasons(candidate, detourMinutes, interestCategories);
-
-    results.push({
-      placeId: candidate.placeId,
-      name: candidate.name,
-      category: candidate.categories[0] ?? "activity",
-      lat: candidate.lat,
-      lng: candidate.lng,
-      rating: candidate.rating ?? null,
-      reviewCount: candidate.reviewCount ?? null,
-      costPerPerson: candidate.estimatedCostPerPerson ?? null,
-      detourMinutes: Math.round(detourMinutes),
-      score: Math.round(clamp(score, 0, 100)),
-      reasons,
-      providerAttribution: candidate.providerAttribution ?? null,
-      providerUrl: candidate.providerUrl ?? null,
-    });
-  }
-
-  return results.sort((a, b) => b.score - a.score);
+    return {
+      placeId: c.placeId, name: c.name, category: main, lat: c.lat, lng: c.lng,
+      rating: c.rating ?? null, reviewCount: c.reviewCount ?? null, costPerPerson: c.estimatedCostPerPerson ?? null,
+      detourMinutes: Math.round(detour), toMinutes: Math.round(to.minutes), fromMinutes: Math.round(from.minutes),
+      walkMinutes: Math.round(Math.max(to.walk, from.walk)), visitMinutes,
+      score: clamp(score, 0, 100),
+      reasons: [
+        ...(c.rating != null && c.reviewCount != null ? [`${c.rating.toFixed(1)}/5 from ${c.reviewCount.toLocaleString()} reviews`] : []),
+        detour < 1 ? "It's on your way" : `Adds about ${Math.round(detour)} minutes of travel`,
+        ...(missedMeal ? [`Covers ${missedMeal}, which the plan is missing`] : []),
+        ...fitReasons(c, prefs),
+      ],
+      providerAttribution: c.providerAttribution ?? null, providerUrl: c.providerUrl ?? null,
+    };
+  }));
+  return scored
+    .filter((r): r is GapFillCandidateResult => r !== null)
+    .sort((a, b) => b.score - a.score || a.placeId.localeCompare(b.placeId))
+    .map((r) => ({ ...r, score: Math.round(r.score) }));
 }
 
-// A gap-fill stop is assumed to occupy a modest fixed slot (matches the
-// seed fixture's ~90 minute Chelsea Market slot pattern) for the purpose of
-// checking it fits inside the spare window alongside its detour.
-function candidateDurationMinutesEstimate(): number {
-  return 45;
+/** Lunch or dinner, when the free time spans it and the day has none planned. */
+function missingMeal(from: Date, to: Date, planned: Date[], timeZone?: string): "lunch" | "dinner" | null {
+  const eats = (after: number, before: number) => planned.some((m) => minuteOfDay(m, timeZone) >= after && minuteOfDay(m, timeZone) < before);
+  const start = minuteOfDay(from, timeZone);
+  const end = start + (to.getTime() - from.getTime()) / 60000;
+  if (start <= 810 && end >= 765 && !eats(660, 930)) return "lunch"; // around 12:45 to 1:30
+  if (start <= 1200 && end >= 1140 && !eats(1020, 1320)) return "dinner"; // around 7 to 8
+  return null;
 }
 
-function buildFitReasons(candidate: PlaceCandidate, detourMinutes: number, interestCategories: string[]): string[] {
-  const reasons: string[] = [];
-  if (candidate.rating != null && candidate.reviewCount != null) {
-    reasons.push(`${candidate.rating.toFixed(1)}/5 from ${candidate.reviewCount.toLocaleString()} reviews`);
+/** At most two, and only ones that are a real alternative: another kind of place, or clearly another price. */
+export function pickAlternatives(ranked: GapFillCandidateResult[]): GapFillCandidateResult[] {
+  const [best, ...rest] = ranked;
+  if (!best) return [];
+  const picked: GapFillCandidateResult[] = [];
+  for (const c of rest) {
+    const distinct = [best, ...picked].every((p) => p.category !== c.category || Math.abs((p.costPerPerson ?? 0) - (c.costPerPerson ?? 0)) >= 10);
+    if (distinct) picked.push(c);
+    if (picked.length === 2) break;
   }
-  reasons.push(`Only about a ${Math.round(detourMinutes)}-minute detour from your route`);
-  const matchedInterest = interestCategories.find((i) => candidate.categories.includes(i));
-  if (matchedInterest) {
-    reasons.push(`Matches the group's ${matchedInterest} interest`);
-  }
-  return reasons;
+  return picked;
 }

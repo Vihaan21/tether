@@ -7,11 +7,13 @@ const FIELDS = "id,displayName,rating,userRatingCount,priceLevel,location,google
 export class GooglePlacesProvider implements PlacesProvider {
   async searchCandidates(request: PlaceSearchRequest): Promise<PlaceCandidate[]> {
     if (!config.googleMapsApiKey) throw new Error("Google Places key is not configured");
-    const categories = request.categories.length ? request.categories : ["food", "activity", "outdoor", "shopping", "market"];
+    const categories = request.categories.length ? request.categories : ["food", "activity", "outdoor", "shopping", "market", "nightlife"];
     const includedTypes = [...new Set(categories.flatMap((c) => CATEGORY_TO_GOOGLE_TYPES[c] ?? []))];
+    // Billed at a higher tier, so only asked for when somebody needs it.
+    const fields = request.hardConstraints.some((c) => /vegetarian|vegan/i.test(c)) ? `${FIELDS},servesVegetarianFood` : FIELDS;
     const json = await fetchJson<{ places?: GooglePlace[] }>("https://places.googleapis.com/v1/places:searchNearby", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": config.googleMapsApiKey, "X-Goog-FieldMask": FIELDS.split(",").map((f) => `places.${f}`).join(",") },
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": config.googleMapsApiKey, "X-Goog-FieldMask": fields.split(",").map((f) => `places.${f}`).join(",") },
       body: JSON.stringify({
         includedTypes: includedTypes.length ? includedTypes : CATEGORY_TO_GOOGLE_TYPES.activity,
         maxResultCount: 20,
@@ -19,7 +21,7 @@ export class GooglePlacesProvider implements PlacesProvider {
       }),
     });
     return (json.places ?? [])
-      .filter((p) => !violatesDietaryConstraint([...(p.types ?? []), p.primaryType ?? ""], p.displayName?.text ?? "", request.hardConstraints))
+      .filter((p) => p.servesVegetarianFood === true || !violatesDietaryConstraint([...(p.types ?? []), p.primaryType ?? ""], p.displayName?.text ?? "", request.hardConstraints))
       .map((p) => toPlaceCandidate(p, request.requestedTime))
       .filter((c): c is PlaceCandidate => c !== null)
       .filter((c) => request.maxPriceLevel == null || (c.priceLevel ?? 0) <= request.maxPriceLevel);

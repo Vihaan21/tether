@@ -53,9 +53,9 @@ export function DayLine(props: Props) {
         >
           <span className="translate-y-px">{day}</span>
         </span>
-        <h3 className="text-lg font-bold">
+        <h2 className="text-lg font-bold">
           {formatWeekday(date)} <span className="font-normal text-text-muted">{formatShortDate(date)}</span>
-        </h3>
+        </h2>
       </header>
 
       <ol className="flex flex-col">

@@ -14,7 +14,7 @@ export { extractPreferencesOnMessageWrite } from "./triggers/extractPreferencesO
 // gap-fill scoring (12.3), and the analysis-doc recompute (12.5) all run
 // off this one stops/{stopId} trigger — see checkNeighborConflicts.ts's
 // header comment for why they're folded together.
-export { checkNeighborConflicts } from "./triggers/checkNeighborConflicts";
+export { checkNeighborConflicts, onPreferenceChanged } from "./triggers/checkNeighborConflicts";
 
 // Recommendation-acceptance flow (Section 22): server-side stop creation
 // once a client flips a recommendation to "accepted".

@@ -1,68 +1,79 @@
-import { violatesDietaryConstraint } from "../places/placeModel";
+/** Ranking for the "places nearby" list. Shared with the browser demo, so no Firebase imports. */
 import type { TripPreference, StopCategory } from "../../types/tripTypes";
 import type { PlaceCandidate } from "../places/placesProvider";
 import { getQualityScore, getPreferenceFitScore } from "../../utils/scoring";
+import { categoriesForInterest, confirmedConstraints, isRuledOut } from "./placeFit";
+
 const DEFAULT_SEARCH_CATEGORIES = ["activity", "food", "outdoor", "shopping", "market"];
+const SEARCHABLE = [...DEFAULT_SEARCH_CATEGORIES, "museum", "scenic", "nightlife"];
 
-// Maps the fixed vocabulary of onboarding-question tags (src/components/
-// trip/TripOnboardingModal.tsx's ACTIVITY_OPTIONS/FOOD_OPTIONS `value`s) to
-// the provider category strings searched below. Keeping this table here
-// (rather than only filtering client-side) means the group's "what do you
-// want to do" / "what food are you into" answers actually narrow which
-// *provider* categories get searched — not just which of an unfiltered
-// result set gets a higher preferenceFit score — so a group that only
-// picked "outdoors" and "local cuisine" doesn't get a shopping-heavy list.
-const INTEREST_TAG_TO_SEARCH_CATEGORY: Record<string, string> = {
-  sightseeing: "activity",
-  outdoors: "outdoor",
-  relaxation: "outdoor",
-  shopping: "shopping",
-  local_markets: "market",
-  nightlife: "activity",
-  local_cuisine: "food",
-  street_food: "food",
-  fine_dining: "food",
-  cafes_desserts: "food",
-};
-
+/**
+ * What to search for: everything the group asked for, topped up to three kinds
+ * so one answer doesn't produce a list of nothing but museums.
+ */
 export function deriveSearchCategories(confirmedPreferences: TripPreference[]): string[] {
-  const tags = confirmedPreferences
-    .filter((p) => p.status === "confirmed" && p.category === "interest")
-    .map((p) => String(p.value).toLowerCase());
-  const mapped = new Set<string>();
-  for (const tag of tags) {
-    const category = INTEREST_TAG_TO_SEARCH_CATEGORY[tag] ?? (["food", "activity", "outdoor", "shopping", "market", "scenic", "museum"].includes(tag) ? tag : undefined);
-    if (category) mapped.add(category);
+  const constraints = confirmedConstraints(confirmedPreferences);
+  const allowed = (category: string) =>
+    SEARCHABLE.includes(category) &&
+    !(category === "nightlife" && constraints.includes("no_nightlife")) &&
+    !constraints.some((c) => c.startsWith("avoid_") && categoriesForInterest(c.slice(6))[0] === category);
+  const wanted = new Set(
+    confirmedPreferences
+      .filter((p) => p.status === "confirmed" && p.category === "interest")
+      .map((p) => categoriesForInterest(p.value)[0])
+      .filter(allowed),
+  );
+  const target = wanted.size === 0 ? DEFAULT_SEARCH_CATEGORIES.length : 3;
+  for (const category of ["food", "activity", "outdoor", "shopping", "market"]) {
+    if (wanted.size >= target) break;
+    if (allowed(category)) wanted.add(category);
   }
-  // No confirmed interest tags (onboarding skipped, or an older trip) —
-  // fall back to the broad sweep rather than searching nothing.
-  return mapped.size > 0 ? Array.from(mapped) : DEFAULT_SEARCH_CATEGORIES;
+  return [...wanted];
 }
 
 export function mapToStopCategory(categories: string[]): StopCategory {
   for (const category of categories) {
     if (["food", "meal", "restaurant", "cafe", "bakery"].includes(category) || category.endsWith("_restaurant")) return "meal";
     if (category === "transport") return "transport";
-    if (["activity", "outdoor", "shopping", "market", "scenic", "museum"].includes(category)) return "activity";
+    if (["activity", "outdoor", "shopping", "market", "scenic", "museum", "nightlife"].includes(category)) return "activity";
   }
   return "activity";
 }
 
+/** Each repeat of a kind already on the list costs this much, so the list stays varied without burying a great place. */
+const REPEAT_PENALTY = 6;
 
 export function rankSuggestionCandidates(input: {
-  candidates: PlaceCandidate[]; existingPlaceIds: string[]; confirmedPreferences: TripPreference[];
-  budgetPerPerson: number | null; limit: number;
+  candidates: PlaceCandidate[];
+  existingPlaceIds: string[];
+  confirmedPreferences: TripPreference[];
+  budgetPerPerson: number | null;
+  limit: number;
 }): Array<{ candidate: PlaceCandidate; score: number }> {
+  const { confirmedPreferences, budgetPerPerson } = input;
   const seen = new Set(input.existingPlaceIds);
-  const hardConstraints = input.confirmedPreferences.filter((p) => p.category === "constraint" && p.status === "confirmed").map((p) => String(p.value));
-  const scored: Array<{ candidate: PlaceCandidate; score: number }> = [];
+  const pool: Array<{ candidate: PlaceCandidate; score: number }> = [];
   for (const candidate of input.candidates) {
     if (seen.has(candidate.placeId) || candidate.openAtRequestedTime === false) continue;
     seen.add(candidate.placeId);
-    if (violatesDietaryConstraint(candidate.categories, candidate.name, hardConstraints)) continue;
-    if (input.budgetPerPerson != null && (candidate.estimatedCostPerPerson ?? 0) > input.budgetPerPerson) continue;
-    const preferenceFit = getPreferenceFitScore({ categories: candidate.categories, confirmedPreferences: input.confirmedPreferences, estimatedCostPerPerson: candidate.estimatedCostPerPerson, budgetPerPerson: input.budgetPerPerson });
-    scored.push({ candidate, score: getQualityScore({ rating: candidate.rating, reviewCount: candidate.reviewCount, preferenceFit }) });
+    if (isRuledOut(candidate, confirmedPreferences)) continue;
+    if (budgetPerPerson != null && (candidate.estimatedCostPerPerson ?? 0) > budgetPerPerson) continue;
+    const preferenceFit = getPreferenceFitScore({ categories: candidate.categories, confirmedPreferences, estimatedCostPerPerson: candidate.estimatedCostPerPerson, budgetPerPerson });
+    pool.push({ candidate, score: getQualityScore({ rating: candidate.rating, reviewCount: candidate.reviewCount, preferenceFit }) });
   }
-  return scored.sort((a, b) => b.score - a.score || a.candidate.placeId.localeCompare(b.candidate.placeId)).slice(0, Math.max(0, input.limit));
+  pool.sort((a, b) => b.score - a.score || a.candidate.placeId.localeCompare(b.candidate.placeId));
+
+  // Take the best each time, marking down kinds already picked. The score it
+  // was picked at is the one saved, so sorting by score keeps this order.
+  const kinds = new Map<string, number>();
+  const picked: typeof pool = [];
+  while (pool.length > 0 && picked.length < input.limit) {
+    const worth = (p: (typeof pool)[number]) => p.score - REPEAT_PENALTY * (kinds.get(p.candidate.categories[0]) ?? 0);
+    const best = pool.reduce((a, b) => (worth(b) > worth(a) ? b : a));
+    picked.push({ candidate: best.candidate, score: Math.max(0, worth(best)) });
+    pool.splice(pool.indexOf(best), 1);
+    const kind = best.candidate.categories[0];
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  return picked;
 }

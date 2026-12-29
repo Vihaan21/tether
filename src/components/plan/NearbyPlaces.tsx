@@ -13,6 +13,7 @@ const CATEGORY: Record<string, string> = {
   museum: "Museum",
   outdoor: "Outdoors",
   scenic: "Views",
+  nightlife: "Nightlife",
 };
 
 export function NearbyPlaces({
@@ -34,7 +35,7 @@ export function NearbyPlaces({
   return (
     <section aria-label="Places nearby" className="mt-8 border-t border-border pt-5">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-lg font-bold">Good fits nearby</h3>
+        <h2 className="text-lg font-bold">Good fits nearby</h2>
         {source && <p className="text-sm text-text-muted">{source}</p>}
       </div>
       <ul className="mt-2 grid gap-x-6 sm:grid-cols-2">
@@ -62,6 +63,7 @@ function Place({ tripId, place, onAdd }: { tripId: string; place: TripSuggestion
           )}
           <span>{formatCurrency(place.estimatedCostPerPerson)}</span>
         </p>
+        {place.fitReasons?.[0] && <p className="truncate text-sm text-text-muted">{place.fitReasons[0]}</p>}
       </div>
       <button
         type="button"
