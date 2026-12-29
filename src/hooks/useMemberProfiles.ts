@@ -21,13 +21,13 @@ export function useMemberProfiles(memberIds: string[]): Record<string, string> {
     }
     setNames(next);
 
-    const unsubs = ids.map((uid) =>
+    const unsubs = ids.filter((uid) => !DEMO_MEMBER_NAMES[uid]).map((uid) =>
       onSnapshot(userDoc(uid), (snap) => {
         const name = snap.data()?.name;
         if (typeof name === "string" && name.trim()) {
           setNames((prev) => ({ ...prev, [uid]: name }));
         }
-      }),
+      }, () => undefined),
     );
     return () => unsubs.forEach((u) => u());
   }, [key]);

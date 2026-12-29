@@ -19,12 +19,7 @@ export const config = {
   placesProvider: process.env.PLACES_PROVIDER ?? "mock",
   routingProvider: process.env.ROUTING_PROVIDER ?? "mock",
   grokApiKey: process.env.GROK_API_KEY ?? "",
-  // xAI model slugs churn fairly often (old ones redirect, per xAI's own
-  // docs) — configurable so a rotation doesn't require a code change.
-  // grok-4-fast is the default: cheap/fast, appropriate for a structured
-  // extraction + short-commentary workload under the $25 demo budget
-  // (SPEC.md Section 16).
-  grokModel: process.env.GROK_MODEL ?? "grok-4-fast",
+  grokModel: process.env.GROK_MODEL ?? "grok-4.20-0309-non-reasoning",
   googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY ?? "",
   mapboxServerToken: process.env.MAPBOX_SERVER_TOKEN ?? "",
   // Section 12.2 default transition buffer between consecutive stops.

@@ -9,15 +9,14 @@
  * poll auto-resolution) are Cloud Functions' job and are never performed
  * here.
  *
- * All writes go straight to real Firestore — a live project, or the local
- * Firestore emulator in dev (see src/lib/firebase.ts). "Demo mode" only
- * mocks server-side AI/Places/Routing/Sunset providers (Section 18); it
- * never substitutes a client-local store for Firestore, since every write
- * needs to reach every other connected trip member via onSnapshot.
+ * Real trips write to Firestore. The public demo trip (/trip/demo) has no
+ * backend, so its actions go to src/lib/sandbox/engine.ts instead.
  */
 import { arrayUnion, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "./firebase";
+import * as demo from "./sandbox/engine";
+import { isSandboxTrip } from "./sandbox/store";
 import {
   messageDoc,
   preferenceDoc,
@@ -28,6 +27,7 @@ import {
   tripDoc,
 } from "./firestore";
 import { normalizeTripId } from "./tripId";
+import { fromWallClock } from "./wallClock";
 import type { PreferenceCategory, TripMessage, TripPreference, TripSettings, TripStop } from "../types/trip";
 
 function newId(prefix: string): string {
@@ -40,6 +40,7 @@ export async function sendChatMessage(
 ): Promise<void> {
   const text = input.text.trim();
   if (!text) return;
+  if (isSandboxTrip(tripId)) return demo.sendChatMessage({ ...input, text });
 
   const message: TripMessage = {
     id: newId("msg"),
@@ -62,6 +63,7 @@ export async function confirmPreference(
   preferenceId: string,
   uid: string,
 ): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.setPreference(preferenceId, { status: "confirmed" }, uid);
   await updateDoc(preferenceDoc(tripId, preferenceId), {
     status: "confirmed",
     confirmedBy: arrayUnion(uid),
@@ -70,6 +72,7 @@ export async function confirmPreference(
 }
 
 export async function dismissPreference(tripId: string, preferenceId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.setPreference(preferenceId, { status: "dismissed" });
   await updateDoc(preferenceDoc(tripId, preferenceId), {
     status: "dismissed",
     updatedAt: new Date(),
@@ -82,10 +85,12 @@ export async function votePoll(
   uid: string,
   optionId: string,
 ): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.votePoll(pollId, uid, optionId);
   await setDoc(pollVoteDoc(tripId, pollId, uid), { uid, optionId, updatedAt: new Date() });
 }
 
 export async function acceptRecommendation(tripId: string, recommendationId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.decideRecommendation(recommendationId, "accepted");
   // Full conflict/budget re-analysis and stop creation on acceptance is a
   // Cloud Function's job (Section 22) — this only flips the client-visible
   // status flag, which is all a trip member is permitted to write.
@@ -93,6 +98,7 @@ export async function acceptRecommendation(tripId: string, recommendationId: str
 }
 
 export async function dismissRecommendation(tripId: string, recommendationId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.decideRecommendation(recommendationId, "dismissed");
   await updateDoc(recommendationDoc(tripId, recommendationId), { status: "dismissed" });
 }
 
@@ -104,6 +110,7 @@ export async function dismissRecommendation(tripId: string, recommendationId: st
  * skips places already surfaced).
  */
 export async function ensureTripSuggestions(tripId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.openRoom();
   const callable = httpsCallable<{ tripId: string }, { created: number }>(
     functions,
     "ensureTripSuggestions",
@@ -122,7 +129,7 @@ export async function ensureTripSuggestions(tripId: string): Promise<void> {
  * the Cloud Function (onSuggestionAddedToPlan) creates the actual stop.
  *
  * startTime is the instant the member picked in the time-picker shown at
- * drop time (see TripTimeline's pendingDrop flow) — sent verbatim as an
+ * drop time (see PlanBoard) — sent verbatim as an
  * ISO string so the server uses exactly the time the member chose instead
  * of guessing one.
  */
@@ -132,17 +139,20 @@ export async function addSuggestionToDay(
   day: number,
   uid: string,
   startTime: Date,
+  timeZone?: string,
 ): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.addSuggestion(suggestionId, day, uid, startTime);
   await updateDoc(suggestionDoc(tripId, suggestionId), {
     status: "added",
     requestedDay: day,
-    requestedStartTime: startTime.toISOString(),
+    requestedStartTime: fromWallClock(startTime, timeZone).toISOString(),
     requestedByUid: uid,
     updatedAt: new Date(),
   });
 }
 
 export async function dismissSuggestion(tripId: string, suggestionId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.dismissSuggestion(suggestionId);
   await updateDoc(suggestionDoc(tripId, suggestionId), { status: "dismissed", updatedAt: new Date() });
 }
 
@@ -150,21 +160,33 @@ export async function updateStopSchedule(
   tripId: string,
   stopId: string,
   patch: Pick<TripStop, "day" | "startTime" | "endTime">,
+  timeZone?: string,
 ): Promise<void> {
-  await updateDoc(stopDoc(tripId, stopId), { ...patch, updatedAt: new Date() });
+  if (isSandboxTrip(tripId)) return demo.updateStopSchedule(stopId, patch);
+  await updateDoc(stopDoc(tripId, stopId), {
+    day: patch.day,
+    startTime: fromWallClock(patch.startTime, timeZone),
+    endTime: fromWallClock(patch.endTime, timeZone),
+    updatedAt: new Date(),
+  });
 }
 
-/**
- * SPEC.md Section 17: "Trip setting: 'Analyze chat for planning' on/off."
- * Only ever touches the `settings` field — matches firestore.rules'
- * restriction on trip document updates from clients (members may not
- * touch `members`/`ownerId`/`activePlanVersion`).
- */
+/** Firebase prefixes callable errors with SDK noise; keep only the sentence the server wrote. */
+function callableError(err: unknown, fallback: string): Error {
+  const code = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+  if (code === "functions/internal" || code === "functions/unavailable") {
+    return new Error("Tether's server isn't responding. Try again in a moment.");
+  }
+  const message = err instanceof Error ? err.message : "";
+  return new Error(message.replace(/^Firebase:\s*/i, "").replace(/\(functions\/[a-z-]+\)\.?/i, "").trim() || fallback);
+}
+
 export async function createTrip(input: {
   name: string;
   destination: string;
   destinationLat?: number | null;
   destinationLng?: number | null;
+  timeZone: string;
   startDate: Date;
   endDate: Date;
 }): Promise<string> {
@@ -174,30 +196,26 @@ export async function createTrip(input: {
       destination: string;
       destinationLat: number | null;
       destinationLng: number | null;
+      timeZone: string;
       startDate: string;
       endDate: string;
     },
     { tripId: string }
   >(functions, "createTrip");
+  const { timeZone } = input;
   try {
     const result = await callable({
       name: input.name,
       destination: input.destination,
       destinationLat: input.destinationLat ?? null,
       destinationLng: input.destinationLng ?? null,
-      startDate: input.startDate.toISOString(),
-      endDate: input.endDate.toISOString(),
+      timeZone,
+      startDate: fromWallClock(input.startDate, timeZone).toISOString(),
+      endDate: fromWallClock(input.endDate, timeZone).toISOString(),
     });
     return result.data.tripId;
   } catch (err) {
-    const message =
-      err && typeof err === "object" && "message" in err
-        ? String((err as { message: string }).message)
-        : "Could not create the trip.";
-    throw new Error(
-      message.replace(/^Firebase:\s*/i, "").replace(/^.*?\(\s*functions\/[a-z-]+\s*\)\s*/i, "").trim() ||
-        "Could not create the trip.",
-    );
+    throw callableError(err, "Couldn't create the trip. Try again.");
   }
 }
 
@@ -209,11 +227,7 @@ export async function joinTrip(tripId: string): Promise<void> {
   try {
     await callable({ tripId: normalizeTripId(tripId) });
   } catch (err) {
-    const message =
-      err && typeof err === "object" && "message" in err
-        ? String((err as { message: string }).message)
-        : "Could not join that trip.";
-    throw new Error(message.replace(/^Firebase:\s*/i, "").replace(/^.*?\(\s*functions\/[a-z-]+\s*\)\s*/i, "").trim() || "Could not join that trip.");
+    throw callableError(err, "Couldn't join that trip. Check the code and try again.");
   }
 }
 
@@ -234,6 +248,7 @@ export async function saveOnboardingPreferences(
   uid: string,
   entries: Array<{ category: PreferenceCategory; value: string; label: string }>,
 ): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.addPreferences(uid, entries);
   const now = new Date();
   await Promise.all(
     entries.map((entry) => {
@@ -256,6 +271,7 @@ export async function saveOnboardingPreferences(
 }
 
 export async function setTripPace(tripId: string, pace: TripSettings["pace"]): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.updateSettings({ pace });
   await updateDoc(tripDoc(tripId), {
     "settings.pace": pace,
     updatedAt: new Date(),
@@ -266,6 +282,7 @@ export async function setPrivacyMode(
   tripId: string,
   privacyMode: TripSettings["privacyMode"],
 ): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.updateSettings({ privacyMode });
   await updateDoc(tripDoc(tripId), {
     "settings.privacyMode": privacyMode,
     updatedAt: new Date(),

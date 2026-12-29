@@ -18,4 +18,8 @@ module.exports = {
     "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
     "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
   },
+  overrides: [
+    // The fake Firestore stands in for arbitrary documents.
+    { files: ["functions/test/**"], rules: { "@typescript-eslint/no-explicit-any": "off" } },
+  ],
 };

@@ -1,97 +1,42 @@
 /**
- * Deterministic mock places provider for the NYC Weekend demo —
- * docs/SPEC.md Section 13.2. Small static candidate set (policy-compliant
- * mock metadata only, no scraping) reused/extended from the seed fixture's
- * Chelsea Market entry (functions/src/seed/fixtures.ts).
+ * Deterministic sample places for demo mode (docs/SPEC.md Section 13.2).
+ * Real New York places and coordinates with sample ratings and prices, plus
+ * clearly generic stand-ins for every other city. No network, no imports
+ * beyond types: the browser demo loads this file directly.
  */
 import type { PlaceCandidate, PlaceSearchRequest, PlacesProvider } from "./placesProvider";
 
-const CANDIDATES: PlaceCandidate[] = [
-  {
-    placeId: "place-chelsea-market",
-    name: "Chelsea Market",
-    categories: ["food", "shopping", "market"],
-    // Kept within ~450m of the seeded ferry stop (40.7038, -73.9909) so a
-    // live gap-fill run stays consistent with the seeded "6-minute walk"
-    // stop fixture — see functions/src/seed/fixtures.ts.
-    lat: 40.7073,
-    lng: -73.9908,
-    rating: 4.6,
-    reviewCount: 18700,
-    priceLevel: 2,
-    estimatedCostPerPerson: 18,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-brooklyn-flea",
-    name: "Brooklyn Flea",
-    categories: ["shopping", "market"],
-    lat: 40.7024,
-    lng: -73.9877,
-    rating: 4.4,
-    reviewCount: 3200,
-    priceLevel: 2,
-    estimatedCostPerPerson: 15,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-books-are-magic",
-    name: "Books Are Magic",
-    categories: ["shopping", "activity"],
-    lat: 40.6873,
-    lng: -73.9977,
-    rating: 4.8,
-    reviewCount: 850,
-    priceLevel: 2,
-    estimatedCostPerPerson: 10,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-halal-guys",
-    name: "The Halal Guys",
-    categories: ["food"],
-    lat: 40.7644,
-    lng: -73.9793,
-    rating: 4.3,
-    reviewCount: 24500,
-    priceLevel: 1,
-    estimatedCostPerPerson: 12,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-domino-park",
-    name: "Domino Park",
-    // "scenic" is appended (not prepended) so it doesn't change this
-    // candidate's default display category (categories[0]) for the
-    // general gap-fill path — see gapFillAnalysis.ts. It's only used as a
-    // filter tag by the sunset-suggestion feature (sunsetAnalysis.ts),
-    // which searches specifically for `categories: ["scenic"]`. A
-    // waterfront East River park is a genuinely good sunset-viewing spot.
-    categories: ["activity", "outdoor", "scenic"],
-    lat: 40.7178,
-    lng: -73.9668,
-    rating: 4.7,
-    reviewCount: 6400,
-    priceLevel: 0,
-    estimatedCostPerPerson: 0,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-];
+// [id, name, categories (display category first), lat, lng, rating, reviews, price level, cost per person]
+const CANDIDATES: PlaceCandidate[] = (
+  [
+    ["place-time-out-market", "Time Out Market", ["food", "market"], 40.7033, -73.9917, 4.5, 11200, 2, 22],
+    ["place-brooklyn-flea", "Brooklyn Flea", ["shopping", "market"], 40.703, -73.9885, 4.4, 3200, 1, 15],
+    ["place-brooklyn-bridge-park", "Brooklyn Bridge Park", ["outdoor", "activity", "scenic"], 40.7003, -73.9967, 4.8, 24100, 0, 0],
+    ["place-domino-park", "Domino Park", ["outdoor", "activity", "scenic"], 40.7146, -73.9677, 4.7, 6400, 0, 0],
+    ["place-devocion", "Devoción Coffee", ["food"], 40.7163, -73.9646, 4.6, 3900, 1, 9],
+    ["place-transit-museum", "New York Transit Museum", ["museum", "activity"], 40.6905, -73.99, 4.7, 5800, 1, 10],
+    ["place-tenement-museum", "Tenement Museum", ["museum", "activity"], 40.7188, -73.9901, 4.7, 6900, 2, 30],
+    ["place-katzs", "Katz's Delicatessen", ["food"], 40.7223, -73.9874, 4.5, 41000, 2, 30],
+    ["place-strand", "Strand Bookstore", ["shopping", "activity"], 40.7332, -73.9907, 4.7, 19800, 1, 15],
+    ["place-little-island", "Little Island", ["outdoor", "activity", "scenic"], 40.742, -74.0107, 4.6, 15300, 0, 0],
+    ["place-union-square-market", "Union Square Greenmarket", ["market", "food"], 40.7365, -73.9903, 4.7, 8800, 1, 12],
+    ["place-halal-guys", "The Halal Guys", ["food"], 40.7618, -73.9793, 4.3, 24500, 1, 12],
+  ] as Array<[string, string, string[], number, number, number, number, number, number]>
+).map(([placeId, name, categories, lat, lng, rating, reviewCount, priceLevel, estimatedCostPerPerson]) => ({
+  placeId,
+  name,
+  categories,
+  lat,
+  lng,
+  rating,
+  reviewCount,
+  priceLevel,
+  estimatedCostPerPerson,
+  openAtRequestedTime: true,
+  providerAttribution: "Sample data",
+  providerUrl: null,
+  imageUrl: null,
+}));
 
 function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371000;
@@ -117,6 +62,8 @@ const SYNTHETIC_TEMPLATES: Record<string, string[]> = {
   activity: ["City Museum", "Old Town Walking Tour", "Central Gallery", "Heritage House"],
   outdoor: ["Riverside Park", "Botanical Gardens", "Scenic Overlook Trail"],
   shopping: ["Artisan Market Hall", "Main Street Boutiques"],
+  museum: ["History Museum", "Museum of Modern Art & Design"],
+  scenic: ["Hilltop Viewpoint"],
   market: ["Farmers Market Square", "Night Market Row"],
 };
 
@@ -164,7 +111,7 @@ function syntheticCandidatesNear(
         priceLevel: 1 + (seed % 3),
         estimatedCostPerPerson: category === "outdoor" ? 0 : 8 + (seed % 6) * 5,
         openAtRequestedTime: true,
-        providerAttribution: "Mock Places Data",
+        providerAttribution: "Sample data",
         providerUrl: null,
         imageUrl: null,
       });
@@ -184,7 +131,10 @@ export class MockPlacesProvider implements PlacesProvider {
       // Simple hard-constraint keyword filter (never inferred — only what
       // the group explicitly confirmed, e.g. a "vegetarian" constraint
       // preference value passed straight through by the caller).
-      if (constraints.includes("vegetarian") && c.categories.includes("steakhouse")) {
+      if (
+        (constraints.includes("vegetarian") || constraints.includes("vegan")) &&
+        c.placeId === "place-katzs"
+      ) {
         return false;
       }
       return true;

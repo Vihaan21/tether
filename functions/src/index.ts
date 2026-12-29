@@ -32,7 +32,3 @@ export { createTrip } from "./triggers/createTrip";
 // destination" list once the trip's location is known, and materialize a
 // real stop once a member drags one into a day.
 export { ensureTripSuggestions, onSuggestionAddedToPlan } from "./triggers/tripSuggestions";
-
-// TEMPORARY — one-off admin seeding endpoint, deployed and invoked once
-// then torn down. Do not leave this exported long-term.
-export { seedDemoTripOnce } from "./seed/seedDemoTripOnce";

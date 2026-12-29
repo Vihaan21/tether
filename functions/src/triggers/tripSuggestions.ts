@@ -1,3 +1,4 @@
+import { atLocalTime, DEFAULT_TIME_ZONE } from "../utils/dateTime";
 /**
  * Nearby-suggestions lifecycle:
  *  - ensureTripSuggestions: callable the client fires on trip-room load.
@@ -54,6 +55,7 @@ export const ensureTripSuggestions = onCall(async (request) => {
   let lng = trip.destinationLng as number | null | undefined;
   if (lat == null || lng == null) {
     const geocoded = await geocodeDestination(String(trip.destination ?? ""));
+    if (!geocoded) return { created: 0, needsLocation: true };
     lat = geocoded.lat;
     lng = geocoded.lng;
     await tripRef.update({
@@ -145,8 +147,7 @@ export const onSuggestionAddedToPlan = onDocumentUpdated(
       const latestEnd = toJsDate(latest.endTime) ?? dayDate;
       startTime = new Date(latestEnd.getTime() + config.defaultTransitionBufferMinutes * 60000);
     } else {
-      startTime = new Date(dayDate);
-      startTime.setHours(10, 0, 0, 0);
+      startTime = atLocalTime(dayDate, 10, 0, trip.timeZone ?? DEFAULT_TIME_ZONE);
     }
 
     // Whichever stop that day ends latest before the chosen start time is
@@ -173,6 +174,7 @@ export const onSuggestionAddedToPlan = onDocumentUpdated(
       estimatedCostPerPerson,
       budgetPerPerson: trip.settings?.budgetPerPerson ?? null,
       startTime,
+      timeZone: trip.timeZone ?? DEFAULT_TIME_ZONE,
     });
     const rating = after.rating != null ? Number(after.rating) : null;
     const reviewCount = after.reviewCount != null ? Number(after.reviewCount) : null;

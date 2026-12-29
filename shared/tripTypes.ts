@@ -27,6 +27,7 @@ export type Trip = {
   id: string;
   name: string;
   destination: string;
+  timeZone?: string;
   // Best-effort geocode of `destination` (Section 13.2's places-provider
   // pattern — Google when configured, otherwise falls back to a fixed
   // demo-safe center so the "nearby suggestions" pipeline never depends on
@@ -116,6 +117,7 @@ export type PollOption = {
 };
 
 export type TripPoll = {
+  relatedStopIds?: string[];
   id: string;
   question: string;
   category: PollCategory;

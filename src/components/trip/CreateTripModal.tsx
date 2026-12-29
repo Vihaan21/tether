@@ -1,139 +1,96 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus } from "lucide-react";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
-import { LocationAutocomplete, type LocationValue } from "../location/LocationAutocomplete";
+import { DestinationField, type Destination } from "./DestinationField";
 import { TripOnboardingModal } from "./TripOnboardingModal";
 import { createTrip } from "../../lib/actions";
-import { useAuth } from "../../lib/auth";
+import { lookUpTimeZone } from "../../lib/geocode";
+import { toDateInput } from "../../lib/format";
 
-const inputClass =
-  "w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:border-primary focus:outline-none";
+const BLANK: Destination = { name: "", lat: null, lng: null };
+const inDays = (n: number) => toDateInput(new Date(Date.now() + n * 86400000));
 
-function toDateInput(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-export function CreateTripModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CreateTripModal({ open, onClose, uid }: { open: boolean; onClose: () => void; uid: string }) {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const [name, setName] = useState("");
-  const [location, setLocation] = useState<LocationValue>({ name: "", lat: null, lng: null });
-  const [startDate, setStartDate] = useState(toDateInput(new Date()));
-  const [endDate, setEndDate] = useState(toDateInput(new Date(Date.now() + 86400000)));
+  const [destination, setDestination] = useState<Destination>(BLANK);
+  const [startDate, setStartDate] = useState(() => inDays(14));
+  const [endDate, setEndDate] = useState(() => inDays(16));
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Set once createTrip succeeds — switches this modal over to the
-  // onboarding questionnaire (TripOnboardingModal) for that new trip
-  // before finally navigating in, rather than dropping the group straight
-  // into an empty room.
-  const [onboardingTripId, setOnboardingTripId] = useState<string | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
 
-  function reset() {
-    setName("");
-    setLocation({ name: "", lat: null, lng: null });
-    setError(null);
-  }
-
-  async function handleCreate(e: React.FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
+    if (destination.lat === null || destination.lng === null) {
+      setError("Pick your destination from the list so Tether knows where it is.");
+      return;
+    }
     setError(null);
     setCreating(true);
     try {
-      const start = new Date(`${startDate}T12:00:00`);
-      const end = new Date(`${endDate}T12:00:00`);
-      if (!name.trim() || !location.name.trim() || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-        throw new Error("Name, destination, and dates are required.");
-      }
-      if (end < start) throw new Error("End date must be on or after the start date.");
-      const id = await createTrip({
-        name,
-        destination: location.name,
-        destinationLat: location.lat,
-        destinationLng: location.lng,
-        startDate: start,
-        endDate: end,
-      });
-      reset();
-      setOnboardingTripId(id);
+      const timeZone = destination.timeZone ?? (await lookUpTimeZone(destination.lat, destination.lng));
+      setCreatedId(
+        await createTrip({
+          name: name.trim() || destination.name.split(",")[0],
+          destination: destination.name,
+          destinationLat: destination.lat,
+          destinationLng: destination.lng,
+          timeZone,
+          startDate: new Date(`${startDate}T12:00:00`),
+          endDate: new Date(`${endDate}T12:00:00`),
+        }),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the trip.");
+      setError(err instanceof Error ? err.message : "Couldn't create the trip. Try again.");
     } finally {
       setCreating(false);
     }
   }
 
-  if (onboardingTripId && user) {
-    return (
-      <TripOnboardingModal
-        open={open}
-        tripId={onboardingTripId}
-        uid={user.uid}
-        onDone={() => {
-          const id = onboardingTripId;
-          setOnboardingTripId(null);
-          onClose();
-          navigate(`/trip/${id}`);
-        }}
-      />
-    );
+  if (createdId) {
+    return <TripOnboardingModal open={open} tripId={createdId} uid={uid} onDone={() => navigate(`/trip/${createdId}`)} />;
   }
 
   return (
-    <Modal
-      open={open}
-      onClose={() => {
-        onClose();
-      }}
-      title="New trip"
-    >
-      <form className="flex flex-col gap-3" onSubmit={(e) => void handleCreate(e)}>
-        <label className="text-xs text-text-muted">
-          Trip name
-          <input
-            className={`${inputClass} mt-1`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Summer in Europe"
-            aria-label="Trip name"
-            autoFocus
-          />
-        </label>
-
-        <label className="text-xs text-text-muted">
-          Destination
-          <div className="mt-1">
-            <LocationAutocomplete value={location} onChange={setLocation} />
-          </div>
-        </label>
-
-        <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-text-muted">
-            Start
+    <Modal open={open} onClose={onClose} title="New trip">
+      <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+        <div className="text-sm text-text-secondary">
+          <span className="mb-1 block">Where to?</span>
+          <DestinationField value={destination} onChange={setDestination} />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm text-text-secondary">
+            First day
             <input
               type="date"
-              className={`${inputClass} mt-1`}
+              required
+              className="field mt-1"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                if (e.target.value > endDate) setEndDate(e.target.value);
+              }}
             />
           </label>
-          <label className="text-xs text-text-muted">
-            End
-            <input
-              type="date"
-              className={`${inputClass} mt-1`}
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-            />
+          <label className="text-sm text-text-secondary">
+            Last day
+            <input type="date" required className="field mt-1" min={startDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
           </label>
         </div>
-
-        <Button type="submit" disabled={creating} className="mt-1">
-          <Plus size={14} />
-          {creating ? "Creating…" : "Create trip"}
+        <label className="text-sm text-text-secondary">
+          Trip name (optional)
+          <input className="field mt-1" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Sam's 30th" />
+        </label>
+        {error && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
+        <Button type="submit" disabled={creating}>
+          {creating ? "Creating trip" : "Create trip"}
         </Button>
-        {error && <p className="text-xs text-danger">{error}</p>}
       </form>
     </Modal>
   );

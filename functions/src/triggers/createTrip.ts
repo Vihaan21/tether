@@ -1,3 +1,4 @@
+import { isValidTimeZone, DEFAULT_TIME_ZONE } from "../utils/dateTime";
 /**
  * createTrip — mint a unique, unguessable trip id and write the trip.
  *
@@ -46,6 +47,11 @@ export const createTrip = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Name and destination must be under 80 characters.");
   }
 
+  const timeZone = request.data?.timeZone ?? DEFAULT_TIME_ZONE;
+  if (typeof timeZone !== "string" || !isValidTimeZone(timeZone)) {
+    throw new HttpsError("invalid-argument", "timeZone must be a valid IANA time zone.");
+  }
+
   const startDate = parseDay(request.data?.startDate, "Start date");
   const endDate = parseDay(request.data?.endDate, "End date");
   if (endDate < startDate) {
@@ -75,6 +81,7 @@ export const createTrip = onCall(async (request) => {
       id,
       name,
       destination,
+      timeZone,
       destinationLat,
       destinationLng,
       startDate,

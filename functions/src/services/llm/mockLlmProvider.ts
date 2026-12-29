@@ -95,7 +95,7 @@ const RULES: Rule[] = [
     category: "constraint",
     label: "No early mornings",
     value: "no_early_mornings",
-    re: /no early morning|not.{0,15}early|early morning.{0,15}(off|no)|sleep in/i,
+    re: /no early morning|not.{0,15}early|early morning.{0,15}(off|no)|sleep in|(nothing|not|no \w+) before (9|10|11|noon)/i,
     sentiment: "require",
     confidence: 0.9,
   },

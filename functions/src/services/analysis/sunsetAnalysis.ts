@@ -37,12 +37,15 @@ export type SunsetCandidateResult = {
   detourMinutes: number;
   score: number;
   reasons: string[];
+  providerAttribution?: string | null;
+  providerUrl?: string | null;
 };
 
 export async function scoreSunsetCandidates(input: {
   prev: { lat: number; lng: number; endTime: Date };
   dinner: { lat: number; lng: number; startTime: Date };
   spareMinutes: number;
+  excludePlaceIds?: string[];
 }): Promise<SunsetCandidateResult[]> {
   const candidates = await getPlacesProvider().searchCandidates({
     center: { lat: input.dinner.lat, lng: input.dinner.lng },
@@ -66,6 +69,7 @@ export async function scoreSunsetCandidates(input: {
   const results: SunsetCandidateResult[] = [];
 
   for (const candidate of candidates) {
+    if (input.excludePlaceIds?.includes(candidate.placeId) || candidate.openAtRequestedTime === false) continue;
     const toCandidate = await routingProvider.getTravelTime({
       origin: input.prev,
       destination: { lat: candidate.lat, lng: candidate.lng },
@@ -112,6 +116,8 @@ export async function scoreSunsetCandidates(input: {
       detourMinutes: Math.round(detourMinutes),
       score: Math.round(clamp(score, 0, 100)),
       reasons,
+      providerAttribution: candidate.providerAttribution ?? null,
+      providerUrl: candidate.providerUrl ?? null,
     });
   }
 

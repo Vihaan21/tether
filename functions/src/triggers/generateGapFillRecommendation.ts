@@ -1,3 +1,5 @@
+import { mapToStopCategory } from "../services/analysis/suggestionScoring";
+import { DEFAULT_TIME_ZONE } from "../utils/dateTime";
 /**
  * generateGapFillRecommendation — docs/SPEC.md Section 12.3.
  *
@@ -108,13 +110,14 @@ export const onRecommendationAccepted = onDocumentUpdated(
       estimatedCostPerPerson: rec.costPerPerson != null ? Number(rec.costPerPerson) : null,
       budgetPerPerson,
       startTime,
+      timeZone: tripSnap.data()?.timeZone ?? DEFAULT_TIME_ZONE,
     });
     const qualityScore = getQualityScore({ rating, reviewCount, preferenceFit });
 
     const newStop: Omit<TripStop, "id"> = {
       placeId: String(rec.placeId ?? recommendationId),
       name: String(rec.name ?? "Recommended stop"),
-      category: (rec.category as TripStop["category"]) ?? "suggestion",
+      category: mapToStopCategory([category]),
       lat: rec.lat != null ? Number(rec.lat) : prev.lat,
       lng: rec.lng != null ? Number(rec.lng) : prev.lng,
       day: prev.day,
@@ -130,14 +133,14 @@ export const onRecommendationAccepted = onDocumentUpdated(
         scenic: false,
       },
       quality: {
-        provider: "mock",
+        provider: rec.providerAttribution === "Google Places" ? "google" : "mock",
         rating,
         reviewCount,
         reviewConfidence: null,
         qualityScore,
         priceLevel: null,
-        providerAttribution: "Mock Places Data",
-        providerUrl: null,
+        providerAttribution: typeof rec.providerAttribution === "string" ? rec.providerAttribution : null,
+        providerUrl: typeof rec.providerUrl === "string" ? rec.providerUrl : null,
       },
       fitReasons: (after.explanation as string[] | undefined) ?? [],
       status: "proposed",

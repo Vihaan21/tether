@@ -85,6 +85,7 @@ async function resetTrip(tripId: string): Promise<void> {
       "stops",
       "conflicts",
       "recommendations",
+      "suggestions",
       "events",
     ].map((sub) => deleteCollection(`trips/${tripId}/${sub}`)),
   );
@@ -114,7 +115,8 @@ async function seed(): Promise<void> {
   await db
     .collection("trips")
     .doc(tripId)
-    .set(convertDates({ ...trip }));
+    // The fixture builds its times in this machine's zone, so record that zone.
+    .set(convertDates({ ...trip, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
 
   console.log(`[seed] Writing ${messages.length} messages...`);
   for (const message of messages) {

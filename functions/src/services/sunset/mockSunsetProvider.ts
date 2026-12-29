@@ -1,3 +1,4 @@
+import { calendarParts, atLocalTime } from "../../utils/dateTime";
 /**
  * Deterministic mock sunset provider — docs/SPEC.md Section 13.3.
  *
@@ -16,9 +17,9 @@
  */
 import type { SunsetProvider } from "./sunsetProvider";
 
-function getDayOfYear(date: Date): number {
-  const startOfYear = new Date(date.getFullYear(), 0, 1);
-  return Math.floor((date.getTime() - startOfYear.getTime()) / 86400000) + 1;
+function getDayOfYear(date: Date, timeZone?: string): number {
+  const p = calendarParts(date, timeZone);
+  return Math.floor((Date.UTC(p.year, p.month - 1, p.day) - Date.UTC(p.year, 0, 1)) / 86400000) + 1;
 }
 
 /**
@@ -42,12 +43,12 @@ function estimateSunsetHour(dayOfYear: number, lat: number): number {
 }
 
 export class MockSunsetProvider implements SunsetProvider {
-  async getSunset(lat: number, _lng: number, date: Date): Promise<Date | null> {
-    const dayOfYear = getDayOfYear(date);
+  async getSunset(lat: number, _lng: number, date: Date, timeZone?: string): Promise<Date | null> {
+    const dayOfYear = getDayOfYear(date, timeZone);
     const sunsetHourDecimal = estimateSunsetHour(dayOfYear, lat);
     const hours = Math.floor(sunsetHourDecimal);
     const minutes = Math.round((sunsetHourDecimal - hours) * 60);
-    return new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes, 0, 0);
+    return atLocalTime(date, hours, minutes, timeZone);
   }
 }
 

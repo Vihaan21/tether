@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { isSandboxTrip } from "../lib/sandbox/store";
+import { useSandboxState } from "../lib/sandbox/hooks";
 import { onSnapshot } from "firebase/firestore";
 import { analysisDoc } from "../lib/firestore";
 import type { TripAnalysis } from "../types/trip";
@@ -8,8 +10,10 @@ export function useTripAnalysis(tripId: string | undefined) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
+  const sandbox = useSandboxState(isSandboxTrip(tripId));
+
   useEffect(() => {
-    if (!tripId) return;
+    if (!tripId || isSandboxTrip(tripId)) return;
 
     setLoading(true);
     const unsubscribe = onSnapshot(
@@ -27,5 +31,6 @@ export function useTripAnalysis(tripId: string | undefined) {
     return () => unsubscribe();
   }, [tripId]);
 
+  if (sandbox) return { analysis: sandbox.analysis, loading: false, error: null };
   return { analysis, loading, error };
 }

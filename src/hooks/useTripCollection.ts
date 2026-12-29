@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import type { SandboxState } from "../lib/sandbox/store";
+import { isSandboxTrip } from "../lib/sandbox/store";
+import { useSandboxState } from "../lib/sandbox/hooks";
 import { onSnapshot, query, orderBy, type CollectionReference, type QueryConstraint } from "firebase/firestore";
 
 export type UseTripCollectionResult<T> = {
@@ -30,14 +33,17 @@ export type UseTripCollectionResult<T> = {
 export function useTripCollection<T>(
   tripId: string | undefined,
   collectionFn: ((tripId: string) => CollectionReference<T>) | null,
+  fromSandbox: (state: SandboxState) => T[],
   orderByField?: keyof T & string,
 ): UseTripCollectionResult<T> {
   const [data, setData] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
+  const sandbox = useSandboxState(isSandboxTrip(tripId));
+
   useEffect(() => {
-    if (!tripId || !collectionFn) return;
+    if (!tripId || !collectionFn || isSandboxTrip(tripId)) return;
 
     setLoading(true);
     const collectionRef = collectionFn(tripId);
@@ -60,5 +66,6 @@ export function useTripCollection<T>(
     return () => unsubscribe();
   }, [tripId, collectionFn, orderByField]);
 
+  if (sandbox) return { data: fromSandbox(sandbox), loading: false, error: null };
   return { data, loading, error };
 }

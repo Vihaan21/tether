@@ -3,5 +3,5 @@ import { useTripCollection } from "./useTripCollection";
 import type { TripPoll } from "../types/trip";
 
 export function useTripPolls(tripId: string | undefined) {
-  return useTripCollection<TripPoll>(tripId, pollsCol);
+  return useTripCollection<TripPoll>(tripId, pollsCol, (s) => s.polls);
 }

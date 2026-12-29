@@ -10,6 +10,7 @@
  * server-side authoritative scores never disagree.
  */
 import type { TripPreference } from "../types/tripTypes";
+import { getHour } from "./dateTime";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -67,6 +68,7 @@ export function getPreferenceFitScore(input: {
   estimatedCostPerPerson?: number | null;
   budgetPerPerson?: number | null;
   startTime?: Date;
+  timeZone?: string;
 }): number {
   let score = 50; // neutral baseline
 
@@ -80,7 +82,7 @@ export function getPreferenceFitScore(input: {
       score += 15 * pref.strength;
     }
     if (pref.category === "constraint") {
-      if (label === "no_early_mornings" && input.startTime && input.startTime.getHours() < 9) {
+      if (label === "no_early_mornings" && input.startTime && getHour(input.startTime, input.timeZone) < 9) {
         score -= 30 * pref.strength;
       }
     }

@@ -35,6 +35,15 @@ export function isFirebaseEmulator(): boolean {
   return useEmulators;
 }
 
+/**
+ * False on a plain static deploy with no Firebase project behind it. The
+ * demo trip still works there; sign-in and shared trips are hidden rather
+ * than shown broken.
+ */
+export function isFirebaseConfigured(): boolean {
+  return useEmulators || Boolean(import.meta.env.VITE_FIREBASE_API_KEY);
+}
+
 // Firebase emulators only need a stable projectId to namespace data under —
 // it does not need to correspond to a real, deployed project. Default to
 // the project alias in .firebaserc ("tether-demo") so the client reads the

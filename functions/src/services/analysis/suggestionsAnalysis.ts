@@ -10,9 +10,8 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../../utils/firestoreHelpers";
 import { getPlacesProvider } from "../places/providerFactory";
-import { getQualityScore, getPreferenceFitScore } from "../../utils/scoring";
 import type { PlaceCandidate } from "../places/placesProvider";
-import type { StopCategory, TripPreference } from "../../types/tripTypes";
+import type { TripPreference } from "../../types/tripTypes";
 
 // Broad category sweep so the browse list covers more than one kind of
 // stop — a single gap-fill-style unfiltered search would over-represent
@@ -20,54 +19,10 @@ import type { StopCategory, TripPreference } from "../../types/tripTypes";
 // fallback when the group hasn't answered the trip-creation onboarding
 // questions (or confirmed no "interest" preferences at all) — see
 // deriveSearchCategories below for the personalized path.
-const DEFAULT_SEARCH_CATEGORIES = ["activity", "food", "outdoor", "shopping", "market"];
 const SEARCH_RADIUS_METERS = 3000;
-
-// Maps the fixed vocabulary of onboarding-question tags (src/components/
-// trip/TripOnboardingModal.tsx's ACTIVITY_OPTIONS/FOOD_OPTIONS `value`s) to
-// the provider category strings searched below. Keeping this table here
-// (rather than only filtering client-side) means the group's "what do you
-// want to do" / "what food are you into" answers actually narrow which
-// *provider* categories get searched — not just which of an unfiltered
-// result set gets a higher preferenceFit score — so a group that only
-// picked "outdoors" and "local cuisine" doesn't get a shopping-heavy list.
-const INTEREST_TAG_TO_SEARCH_CATEGORY: Record<string, string> = {
-  sightseeing: "activity",
-  outdoors: "outdoor",
-  relaxation: "outdoor",
-  shopping: "shopping",
-  local_markets: "market",
-  nightlife: "activity",
-  local_cuisine: "food",
-  street_food: "food",
-  fine_dining: "food",
-  cafes_desserts: "food",
-};
-
-function deriveSearchCategories(confirmedPreferences: TripPreference[]): string[] {
-  const tags = confirmedPreferences
-    .filter((p) => p.status === "confirmed" && p.category === "interest")
-    .map((p) => String(p.value));
-  const mapped = new Set<string>();
-  for (const tag of tags) {
-    const category = INTEREST_TAG_TO_SEARCH_CATEGORY[tag];
-    if (category) mapped.add(category);
-  }
-  // No confirmed interest tags (onboarding skipped, or an older trip) —
-  // fall back to the broad sweep rather than searching nothing.
-  return mapped.size > 0 ? Array.from(mapped) : DEFAULT_SEARCH_CATEGORIES;
-}
-
-// Caps total *active* (undecided) suggestions per trip so the browse list
-// stays a curated shortlist, not a wall of options (CLAUDE.md's "don't
-// create choice overload" — applied here as a volume cap rather than the
-// 1-3-1 pattern, since this is a browsable list a member opts into, not a
-// forced decision).
 export const MAX_ACTIVE_SUGGESTIONS = 24;
-
-export function mapToStopCategory(categories: string[]): StopCategory {
-  return categories.some((c) => ["food", "meal", "restaurant"].includes(c)) ? "meal" : "activity";
-}
+export { mapToStopCategory } from "./suggestionScoring";
+import { deriveSearchCategories, rankSuggestionCandidates } from "./suggestionScoring";
 
 export async function populateSuggestionsNearCenter(input: {
   tripId: string;
@@ -107,29 +62,14 @@ export async function populateSuggestionsNearCenter(input: {
     ),
   );
 
-  const seen = new Set<string>();
-  const scored: Array<{ candidate: PlaceCandidate; score: number }> = [];
-  for (const list of resultsByCategory) {
-    for (const candidate of list) {
-      if (seen.has(candidate.placeId) || existingIds.has(candidate.placeId)) continue;
-      seen.add(candidate.placeId);
-      const preferenceFit = getPreferenceFitScore({
-        categories: candidate.categories,
-        confirmedPreferences: input.confirmedPreferences,
-        estimatedCostPerPerson: candidate.estimatedCostPerPerson,
-        budgetPerPerson: input.budgetPerPerson,
-      });
-      const score = getQualityScore({
-        rating: candidate.rating,
-        reviewCount: candidate.reviewCount,
-        preferenceFit,
-      });
-      scored.push({ candidate, score });
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  const toCreate = scored.slice(0, remainingSlots);
+  const stopsSnap = await db().collection(`trips/${input.tripId}/stops`).get();
+  const toCreate = rankSuggestionCandidates({
+    candidates: resultsByCategory.flat(),
+    existingPlaceIds: [...existingIds, ...stopsSnap.docs.map((d) => String(d.data().placeId))],
+    confirmedPreferences: input.confirmedPreferences,
+    budgetPerPerson: input.budgetPerPerson,
+    limit: remainingSlots,
+  });
   if (toCreate.length === 0) return 0;
 
   const batch = db().batch();

@@ -36,6 +36,9 @@ export function conflictMessage(input: {
 }): string {
   const { severity, fromName, toName, travelMinutes, gapMinutes, idempotencyKey } = input;
 
+  if (gapMinutes < 0) {
+    return `${fromName} is still going when ${toName} starts. They overlap by ${-gapMinutes} minutes, so one of them has to move.`;
+  }
   if (severity === "info") {
     return pick(
       [
@@ -49,7 +52,7 @@ export function conflictMessage(input: {
     return pick(
       [
         `Quick reality check: getting from ${fromName} to ${toName} needs about ${travelMinutes} minutes, but this schedule leaves ${gapMinutes}. Worth tightening up.`,
-        `Heads up — ${fromName} to ${toName} is cutting it close (${travelMinutes} min travel vs ${gapMinutes} min available). I'd move one of these a bit.`,
+        `Heads up, ${fromName} to ${toName} is cutting it close (${travelMinutes} min travel vs ${gapMinutes} min available). I'd move one of these a bit.`,
       ],
       idempotencyKey,
     );
@@ -57,7 +60,7 @@ export function conflictMessage(input: {
   return pick(
     [
       `Quick reality check: getting from ${fromName} to ${toName} needs about ${travelMinutes} minutes, but this schedule only leaves ${gapMinutes}. I'd move it later or swap the route.`,
-      `That's not going to work — ${fromName} to ${toName} takes about ${travelMinutes} minutes and you've only got ${gapMinutes}. Let's fix the timing or transport.`,
+      `That's not going to work, ${fromName} to ${toName} takes about ${travelMinutes} minutes and you've only got ${gapMinutes}. Let's fix the timing or transport.`,
     ],
     idempotencyKey,
   );
@@ -66,7 +69,7 @@ export function conflictMessage(input: {
 export function conflictResolvedMessage(input: { fromName: string; toName: string; idempotencyKey: string }): string {
   return pick(
     [
-      `Good news — ${input.fromName} to ${input.toName} works now. Schedule's back on track.`,
+      `Good news, ${input.fromName} to ${input.toName} works now. You're back on track.`,
       `That conflict between ${input.fromName} and ${input.toName} is resolved. You're good.`,
     ],
     input.idempotencyKey,
@@ -99,7 +102,7 @@ export function recommendationAcceptedMessage(input: { placeName: string; idempo
   return pick(
     [
       `Added ${input.placeName} to the plan. It keeps the route within your available gap.`,
-      `${input.placeName} is on the itinerary now — the timing still works with everything around it.`,
+      `${input.placeName} is on the itinerary now, the timing still works with everything around it.`,
     ],
     input.idempotencyKey,
   );
@@ -119,7 +122,7 @@ export function sunsetSuggestionMessage(input: {
   return pick(
     [
       `Sunset lands about ${minutesBeforeDinner} minutes before ${dinnerName}. ${placeName} is right on the way and worth a quick look on the way over.`,
-      `You'll catch sunset roughly ${minutesBeforeDinner} minutes before ${dinnerName} — ${placeName} is a short, scenic detour if you want to see it.`,
+      `You'll catch sunset roughly ${minutesBeforeDinner} minutes before ${dinnerName}, ${placeName} is a short, scenic detour if you want to see it.`,
     ],
     idempotencyKey,
   );
@@ -146,7 +149,7 @@ export function preferencesHeardMessage(input: { summaryLine: string; idempotenc
 export function pollCreatedMessage(input: { question: string; recommendedTitle: string; idempotencyKey: string }): string {
   return pick(
     [
-      `I put together a quick poll: "${input.question}" — I'd lean toward ${input.recommendedTitle}, but it's your call.`,
+      `I put together a quick poll: "${input.question}", I'd lean toward ${input.recommendedTitle}, but it's your call.`,
       `Looks like there's a real tradeoff here, so I made a poll: "${input.question}". My pick is ${input.recommendedTitle}.`,
     ],
     input.idempotencyKey,
@@ -157,7 +160,7 @@ export function pollResolvedMessage(input: { question: string; winningTitle: str
   if (!input.winningTitle) {
     return pick(
       [
-        `The group is split on "${input.question}" and it can't be resolved automatically — someone will need to make the call.`,
+        `The group is split on "${input.question}" and it can't be resolved automatically, someone will need to make the call.`,
       ],
       input.idempotencyKey,
     );
@@ -165,7 +168,7 @@ export function pollResolvedMessage(input: { question: string; winningTitle: str
   return pick(
     [
       `The group decided: ${input.winningTitle} for "${input.question}". Updating the plan now.`,
-      `"${input.question}" is settled — going with ${input.winningTitle}.`,
+      `"${input.question}" is settled, going with ${input.winningTitle}.`,
     ],
     input.idempotencyKey,
   );

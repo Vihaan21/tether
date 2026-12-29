@@ -1,266 +1,297 @@
-import { useEffect, useState } from "react";
-import { Navigate, useNavigate, useParams } from "react-router-dom";
-import { LogOut } from "lucide-react";
-
-import { useAuth } from "../lib/auth";
-import { useTrip } from "../hooks/useTrip";
-import { useTripMessages } from "../hooks/useTripMessages";
-import { useTripPreferences } from "../hooks/useTripPreferences";
-import { useTripPolls } from "../hooks/useTripPolls";
-import { useTripStops } from "../hooks/useTripStops";
-import { useTripConflicts } from "../hooks/useTripConflicts";
-import { useTripRecommendations } from "../hooks/useTripRecommendations";
-import { useTripSuggestions } from "../hooks/useTripSuggestions";
-import { useTripAnalysis } from "../hooks/useTripAnalysis";
-import { joinTrip, sendChatMessage, ensureTripSuggestions } from "../lib/actions";
-import { isDemoMode } from "../lib/demoMode";
+import { useEffect, useMemo, useState } from "react";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { ChatPanel } from "../components/chat/ChatPanel";
+import { DecisionsPanel } from "../components/decisions/DecisionsPanel";
+import { ItinerarySheet } from "../components/itinerary/ItinerarySheet";
+import { TripMap } from "../components/map/TripMap";
+import { PlanBoard } from "../components/plan/PlanBoard";
+import { DemoBar } from "../components/trip/DemoBar";
+import { TripTopBar } from "../components/trip/TripTopBar";
+import { Button, buttonClass } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { SkeletonList } from "../components/ui/Skeleton";
+import { useMemberProfiles } from "../hooks/useMemberProfiles";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { usePresence } from "../hooks/usePresence";
+import { useTrip } from "../hooks/useTrip";
+import { useTripAnalysis } from "../hooks/useTripAnalysis";
+import { useTripConflicts } from "../hooks/useTripConflicts";
+import { useTripMessages } from "../hooks/useTripMessages";
+import { useTripPolls } from "../hooks/useTripPolls";
+import { useTripPreferences } from "../hooks/useTripPreferences";
 import { useTripPresence } from "../hooks/useTripPresence";
+import { useTripRecommendations } from "../hooks/useTripRecommendations";
+import { useTripStops } from "../hooks/useTripStops";
+import { useTripSuggestions } from "../hooks/useTripSuggestions";
+import { ensureTripSuggestions, joinTrip } from "../lib/actions";
+import { useAuth } from "../lib/auth";
+import { useSandboxUid } from "../lib/sandbox/hooks";
+import { isSandboxTrip } from "../lib/sandbox/store";
+import { toWallClock } from "../lib/wallClock";
+import { DEMO_MEMBER_NAMES } from "../data/mockTripData";
 
-import { TripRail } from "../components/layout/TripRail";
-import { TripHeader } from "../components/layout/TripHeader";
-import { MemberAvatars } from "../components/layout/MemberAvatars";
-import { ConstraintChipList } from "../components/layout/ConstraintChipList";
-import { DecisionInboxBadge } from "../components/layout/DecisionInboxBadge";
-import { DemoModeBadge } from "../components/layout/DemoModeBadge";
-import { ConnectionStatusBadge } from "../components/layout/ConnectionStatusBadge";
-import { TetherSidePanel } from "../components/layout/TetherSidePanel";
-import { BudgetMeter } from "../components/budget/BudgetMeter";
-import { FairnessMeter } from "../components/layout/FairnessMeter";
-import { Tabs } from "../components/ui/Tabs";
-import { SkeletonList } from "../components/ui/Skeleton";
-import { EmptyState } from "../components/ui/EmptyState";
-
-import { PrivacyModeNotice } from "../components/chat/PrivacyModeNotice";
-import { ChatFeed } from "../components/chat/ChatFeed";
-import { ChatComposer } from "../components/chat/ChatComposer";
-import { PreferenceExtractionPreview } from "../components/chat/PreferenceExtractionPreview";
-
-import { TripTimeline } from "../components/timeline/TripTimeline";
-import { MapPanel } from "../components/map/MapPanel";
-import { FinalItineraryView } from "../components/itinerary/FinalItineraryView";
-
-type TabId = "chat" | "plan" | "final";
-
+/** The demo trip needs no account; every other trip does. */
 export default function TripPage() {
-  const { tripId } = useParams();
-  const navigate = useNavigate();
-  const { user, loading: authLoading, signOut } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabId>("chat");
+  const { tripId = "" } = useParams();
+  const { user, loading, signOut } = useAuth();
+  const demoUid = useSandboxUid();
+
+  if (isSandboxTrip(tripId)) {
+    return <TripRoom key={tripId} tripId={tripId} uid={demoUid} name={DEMO_MEMBER_NAMES[demoUid]} />;
+  }
+  if (loading) return <Loading />;
+  if (!user) return <Navigate to={`/login?next=${encodeURIComponent(`/trip/${tripId}`)}`} replace />;
+  return <TripRoom key={tripId} tripId={tripId} uid={user.uid} name={user.name} onSignOut={() => void signOut()} />;
+}
+
+const scrollToStop = (id: string) =>
+  document.getElementById(`stop-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+type View = "chat" | "plan" | "decisions" | "itinerary";
+const VIEWS: Array<[View, string]> = [
+  ["chat", "Chat"],
+  ["plan", "Plan"],
+  ["decisions", "Decisions"],
+  ["itinerary", "Itinerary"],
+];
+
+function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: string; name: string; onSignOut?: () => void }) {
+  const [view, setView] = useState<View>("plan");
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const isOnline = useOnlineStatus();
+  const { trip: storedTrip, loading, error } = useTrip(tripId);
+  // Rules only let members read these, so wait until the trip itself has loaded.
+  const openId = storedTrip ? tripId : undefined;
+  const { data: messages, loading: messagesLoading } = useTripMessages(openId);
+  const { data: preferences } = useTripPreferences(openId);
+  const { data: polls } = useTripPolls(openId);
+  const { data: storedStops, loading: stopsLoading } = useTripStops(openId);
+  const { data: conflicts } = useTripConflicts(openId);
+  const { data: recommendations } = useTripRecommendations(openId);
+  const { data: suggestions } = useTripSuggestions(openId);
+  const { analysis } = useTripAnalysis(openId);
+  const { onlineUids } = useTripPresence(openId);
+  const trip = useMemo(
+    () =>
+      storedTrip && {
+        ...storedTrip,
+        startDate: toWallClock(storedTrip.startDate, storedTrip.timeZone),
+        endDate: toWallClock(storedTrip.endDate, storedTrip.timeZone),
+      },
+    [storedTrip],
+  );
+  const timeZone = storedTrip?.timeZone;
+  const stops = useMemo(
+    () =>
+      storedStops.map((s) => ({
+        ...s,
+        startTime: toWallClock(s.startTime, timeZone),
+        endTime: toWallClock(s.endTime, timeZone),
+      })),
+    [storedStops, timeZone],
+  );
+  const profiles = useMemberProfiles(trip?.members ?? []);
+  const isMember = trip !== null;
 
-  const { trip, loading: tripLoading, error: tripError } = useTrip(tripId);
-  const { data: messages, loading: messagesLoading } = useTripMessages(tripId);
-  const { data: preferences, loading: preferencesLoading } = useTripPreferences(tripId);
-  const { data: polls } = useTripPolls(tripId);
-  const { data: stops, loading: stopsLoading } = useTripStops(tripId);
-  const { data: conflicts } = useTripConflicts(tripId);
-  const { data: recommendations } = useTripRecommendations(tripId);
-  const { data: suggestions, loading: suggestionsLoading } = useTripSuggestions(tripId);
-  const { analysis } = useTripAnalysis(tripId);
-  // Kicks off geocoding + the initial nearby-places search the first time
-  // this trip room is opened (see ensureTripSuggestions's own comment) —
-  // safe to fire on every mount since the Cloud Function is idempotent.
+  usePresence(isMember ? tripId : undefined, uid, name);
   useEffect(() => {
-    if (!tripId) return;
-    void ensureTripSuggestions(tripId);
-  }, [tripId]);
-  // Presence (SPEC.md Section 27.4, Phase 5 stretch #7) — uses user?.uid
-  // directly rather than the `currentUid` fallback computed below, since
-  // both hooks must be called unconditionally before any early return and
-  // `trip` (needed for that fallback) may not have loaded yet. Both hooks
-  // safely no-op until a real uid is available.
-  usePresence(tripId, user?.uid, user?.name ?? "Traveler");
-  const { onlineUids } = useTripPresence(tripId);
+    if (isMember) void ensureTripSuggestions(tripId);
+  }, [tripId, isMember]);
 
-  if (!authLoading && !user) {
-    return <Navigate to="/login" replace />;
+  useEffect(() => {
+    if (selectedStopId) scrollToStop(selectedStopId);
+  }, [selectedStopId, view]);
+
+  if (error) return <CannotOpen tripId={tripId} error={error} isOnline={isOnline} />;
+  if (loading) return <Loading />;
+  if (!trip) return <CannotOpen tripId={tripId} error={null} isOnline={isOnline} />;
+
+  const names = { ...profiles, [uid]: name };
+  const waiting =
+    polls.filter((p) => p.status === "open").length +
+    conflicts.filter((c) => !c.resolved).length +
+    (recommendations.some((r) => r.status === "active") ? 1 : 0);
+
+  function showStop(id: string) {
+    setView("plan");
+    setSelectedStopId(id);
+    // Also covers asking for the same stop twice, which changes no state.
+    requestAnimationFrame(() => scrollToStop(id));
   }
-
-  if (tripError) {
-    const permissionDenied =
-      "code" in tripError && (tripError as { code?: string }).code === "permission-denied";
-    return (
-      <div className="flex h-full items-center justify-center p-6">
-        <EmptyState
-          title="Tether couldn't load this trip"
-          description={
-            !isOnline
-              ? "You appear to be offline. Reconnect to the internet and try again."
-              : permissionDenied
-                ? "You're signed in, but not on this trip yet. Join it to open the shared room."
-                : "There was a problem reaching Firestore. Check that the trip exists and that you're a member, then try again."
-          }
-          action={
-            <div className="flex flex-wrap justify-center gap-2">
-              {permissionDenied && tripId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void joinTrip(tripId)
-                      .then(() => window.location.reload())
-                      .catch(() => navigate("/"));
-                  }}
-                  className="rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover"
-                >
-                  Join this trip
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="rounded-full border border-border px-4 py-1.5 text-sm font-medium text-text-secondary hover:bg-surface-hover"
-              >
-                Retry
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void signOut().then(() => navigate("/"));
-                }}
-                className="rounded-full border border-border px-4 py-1.5 text-sm font-medium text-text-secondary hover:bg-surface-hover"
-              >
-                Sign out
-              </button>
-            </div>
-          }
-        />
-      </div>
-    );
-  }
-
-  // Gate on authLoading too, not just tripLoading: without this, if the
-  // trip document resolves before Firebase Auth's onAuthStateChanged fires,
-  // `user` would still be null here and currentUid below would silently
-  // fall back to an arbitrary member id for one or more renders.
-  if (authLoading || tripLoading || !trip) {
-    return (
-      <div className="p-6">
-        <SkeletonList rows={5} />
-      </div>
-    );
-  }
-
-  if (!tripId) return null;
-
-  const currentUid = user?.uid ?? trip.members[0];
-  const openPollCount = polls.filter((p) => p.status === "open").length;
-  const activeRecommendationCount = recommendations.filter((r) => r.status === "active").length;
-  const unresolvedConflictCount = conflicts.filter((c) => !c.resolved).length;
-  const decisionInboxCount = openPollCount + activeRecommendationCount + unresolvedConflictCount;
-  const pendingExtractionCount = messages.filter((m) => m.extractedIntentStatus === "pending").length;
 
   return (
-    <div className="grid h-full grid-cols-[64px_260px_minmax(0,1fr)_320px] gap-3 p-3">
-      <TripRail activeTripId={tripId} />
-
-      {/* Left sidebar */}
-      <aside className="flex flex-col gap-5 overflow-y-auto rounded-card border border-border bg-surface p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {isDemoMode() && <DemoModeBadge />}
-            {!isOnline && <ConnectionStatusBadge />}
-          </div>
-          <button
-            aria-label="Sign out"
-            title="Sign out"
-            onClick={() => {
-              void signOut().then(() => navigate("/"));
-            }}
-            className="ml-auto text-text-muted hover:text-text-secondary"
-          >
-            <LogOut size={16} />
-          </button>
-        </div>
-        <TripHeader trip={trip} />
-        <MemberAvatars memberIds={trip.members} currentUid={currentUid} onlineUids={onlineUids} />
-        <BudgetMeter budget={analysis?.budget ?? null} />
-        <FairnessMeter fairness={analysis?.fairness ?? null} />
-        <ConstraintChipList preferences={preferences} />
-        <DecisionInboxBadge count={decisionInboxCount} />
-      </aside>
-
-      {/* Main workspace */}
-      <main className="flex min-w-0 flex-col gap-3">
-        <Tabs<TabId>
-          tabs={[
-            { id: "chat", label: "Chat" },
-            { id: "plan", label: "Plan", badge: unresolvedConflictCount },
-            { id: "final", label: "Final itinerary" },
-          ]}
-          active={activeTab}
-          onChange={setActiveTab}
+    <div className="flex h-full flex-col">
+      <TripTopBar trip={trip} names={names} onlineUids={onlineUids} analysis={analysis} isOnline={isOnline} onSignOut={onSignOut} />
+      {isSandboxTrip(tripId) && (
+        <DemoBar
+          uid={uid}
+          messages={messages}
+          polls={polls}
+          conflicts={conflicts}
+          recommendations={recommendations}
+          onShowStop={showStop}
+          onView={(next) => {
+            setView(next);
+            if (next === "chat") requestAnimationFrame(() => document.getElementById("composer")?.focus());
+          }}
         />
+      )}
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-border bg-surface">
-          {activeTab === "chat" && (
-            <div className="flex h-full flex-col">
-              <PrivacyModeNotice tripId={tripId} privacyMode={trip.settings.privacyMode} />
-              <ChatFeed messages={messages} loading={messagesLoading} currentUid={currentUid} />
-              <PreferenceExtractionPreview pendingCount={pendingExtractionCount} />
-              <ChatComposer
-                onSend={(text) =>
-                  sendChatMessage(tripId, {
-                    uid: currentUid,
-                    name: user?.name ?? "Traveler",
-                    text,
-                  })
-                }
-              />
-            </div>
-          )}
+      <div className="grid min-h-0 flex-1 room:grid-cols-[340px_minmax(0,1fr)_340px]">
+        <div className={`no-print min-h-0 border-border room:block room:border-r ${view === "chat" ? "" : "hidden"}`}>
+          <ChatPanel
+            trip={trip}
+            messages={messages}
+            preferences={preferences}
+            loading={messagesLoading}
+            active={view === "chat"}
+            uid={uid}
+            userName={name}
+            onShowStop={showStop}
+          />
+        </div>
 
-          {activeTab === "plan" && (
-            <div className="flex h-full flex-col gap-3 overflow-y-auto p-4">
-              <TripTimeline
-                tripId={tripId}
-                trip={trip}
-                stops={stops}
-                conflicts={conflicts}
-                loading={stopsLoading}
-                selectedStopId={selectedStopId}
-                onSelectStop={setSelectedStopId}
-                suggestions={suggestions}
-                suggestionsLoading={suggestionsLoading}
-                currentUid={currentUid}
-              />
-              <MapPanel
-                stops={stops}
-                conflicts={conflicts}
-                selectedStopId={selectedStopId}
-                onSelect={setSelectedStopId}
-              />
-            </div>
-          )}
-
-          {activeTab === "final" && (
-            <div className="h-full overflow-y-auto p-4">
-              <FinalItineraryView
+        <main
+          className={`print-sheet min-h-0 min-w-0 flex-col overflow-y-auto room:flex ${
+            view === "plan" || view === "itinerary" ? "flex" : "hidden"
+          }`}
+        >
+          <div className="no-print sticky top-0 z-10 hidden h-12 shrink-0 items-center gap-1 border-b border-border bg-bg px-4 room:flex">
+            {(["plan", "itinerary"] as const).map((v) => {
+              const current = v === "itinerary" ? view === "itinerary" : view !== "itinerary";
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={current}
+                  onClick={() => setView(v)}
+                  className={`h-8 rounded-lg px-3 text-[15px] font-bold ${
+                    current ? "bg-surface-hover text-text-primary" : "text-text-muted hover:text-text-primary"
+                  }`}
+                >
+                  {v === "plan" ? "Plan" : "Final itinerary"}
+                </button>
+              );
+            })}
+          </div>
+          {view === "itinerary" ? (
+            <div className="p-3 sm:p-6">
+              <ItinerarySheet
                 trip={trip}
                 stops={stops}
                 polls={polls}
                 conflicts={conflicts}
                 analysis={analysis}
+                memberNames={trip.members.map((m) => names[m] ?? "Traveler")}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4 p-4 room:p-5">
+              <TripMap stops={stops} conflicts={conflicts} selectedStopId={selectedStopId} onSelect={setSelectedStopId} />
+              <PlanBoard
+                trip={trip}
+                stops={stops}
+                conflicts={conflicts}
+                recommendations={recommendations}
+                suggestions={suggestions}
+                loading={stopsLoading}
+                uid={uid}
+                selectedStopId={selectedStopId}
+                onSelect={setSelectedStopId}
               />
             </div>
           )}
-        </div>
-      </main>
+        </main>
 
-      {/* Right Tether panel */}
-      <aside className="overflow-hidden rounded-card border border-border bg-surface">
-        <TetherSidePanel
-          tripId={tripId}
-          memberIds={trip.members}
-          currentUid={currentUid}
-          preferences={preferences}
-          preferencesLoading={preferencesLoading}
-          recommendations={recommendations}
-          polls={polls}
-        />
-      </aside>
+        <div className={`no-print min-h-0 border-border room:block room:border-l ${view === "decisions" ? "" : "hidden"}`}>
+          <DecisionsPanel
+            tripId={tripId}
+            uid={uid}
+            memberIds={trip.members}
+            names={names}
+            polls={polls}
+            recommendations={recommendations}
+            conflicts={conflicts}
+            stops={stops}
+            preferences={preferences}
+            onShowStop={showStop}
+          />
+        </div>
+      </div>
+
+      <nav aria-label="Trip sections" className="no-print grid shrink-0 grid-cols-4 border-t border-border bg-surface room:hidden">
+        {VIEWS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={view === id ? "page" : undefined}
+            onClick={() => setView(id)}
+            className={`h-14 border-t-2 text-sm font-bold ${
+              view === id ? "border-primary text-text-primary" : "border-transparent text-text-muted"
+            }`}
+          >
+            {label}
+            {id === "decisions" && waiting > 0 && <span className="ml-1 text-primary">{waiting}</span>}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="mx-auto max-w-3xl p-6" role="status" aria-label="Loading trip">
+      <SkeletonList rows={6} />
+    </div>
+  );
+}
+
+function CannotOpen({ tripId, error, isOnline }: { tripId: string; error: Error | null; isOnline: boolean }) {
+  const navigate = useNavigate();
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const notMember = (error as { code?: string } | null)?.code === "permission-denied";
+
+  async function join() {
+    setJoining(true);
+    setJoinError(null);
+    try {
+      await joinTrip(tripId);
+      navigate(0);
+    } catch (err) {
+      setJoinError(err instanceof Error ? err.message : "Couldn't join that trip.");
+      setJoining(false);
+    }
+  }
+
+  return (
+    <div className="flex h-full items-center justify-center">
+      <EmptyState
+        title={!isOnline ? "You're offline" : notMember ? "You're invited" : "This trip won't open"}
+        description={
+          joinError ??
+          (!isOnline
+            ? "Reconnect and this trip will load."
+            : notMember
+              ? "Join this trip to see the chat and the plan."
+              : "The link may be wrong, or Tether can't reach its server right now.")
+        }
+        action={
+          <div className="flex gap-2">
+            {isOnline && notMember ? (
+              <Button disabled={joining} onClick={() => void join()}>
+                {joining ? "Joining" : "Join trip"}
+              </Button>
+            ) : (
+              <Button onClick={() => navigate(0)}>Try again</Button>
+            )}
+            <Link to="/" className={buttonClass("ghost")}>
+              Your trips
+            </Link>
+          </div>
+        }
+      />
     </div>
   );
 }

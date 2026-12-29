@@ -1,0 +1,636 @@
+/**
+ * What Cloud Functions do for real trips, run in the browser for the demo
+ * trip. The decisions come from the same pure modules the server uses
+ * (extraction rules, travel model, conflict classification, gap scoring,
+ * poll resolution, budget); this file only applies them to local state.
+ */
+import { tripDayCount } from "../plan";
+import { classifyConflict } from "../../../functions/src/services/analysis/conflictAnalysis";
+import { scoreGapFill } from "../../../functions/src/services/analysis/gapFillScoring";
+import {
+  findStaleConflictIds,
+  findStaleRecommendationIds,
+  getAdjacentPairs,
+} from "../../../functions/src/services/analysis/planPairs";
+import {
+  mapToStopCategory,
+  rankSuggestionCandidates,
+} from "../../../functions/src/services/analysis/suggestionScoring";
+import {
+  priceTransportPoll,
+  resolvePollOutcome,
+  shouldCreateTransportPoll,
+  STANDARD_TRANSPORT_POLL,
+} from "../../../functions/src/services/analysis/transportPoll";
+import {
+  computeBudget,
+  computeFairness,
+  computeFeasibility,
+  computePreferenceSummary,
+  computeUnresolvedDecisionCount,
+} from "../../../functions/src/services/analysis/tripAnalysisCompute";
+import {
+  conflictMessage,
+  conflictResolvedMessage,
+  gapFillMessage,
+  pollCreatedMessage,
+  pollResolvedMessage,
+  preferencesHeardMessage,
+  recommendationAcceptedMessage,
+} from "../../../functions/src/services/commentary/thirdFriendMessages";
+import { mockLlmProvider } from "../../../functions/src/services/llm/mockLlmProvider";
+import { mockPlacesProvider } from "../../../functions/src/services/places/mockPlacesProvider";
+import { estimateRoute } from "../../../functions/src/services/routing/routeModel";
+import type { RoutingProvider } from "../../../functions/src/services/routing/routingProvider";
+import { DEMO_MEMBER_NAMES, DEMO_MEMBERS } from "../../data/mockTripData";
+import type {
+  PreferenceCategory,
+  TransportLeg,
+  TripPreference,
+  TripSettings,
+  TripStop,
+} from "../../types/trip";
+import { getSandboxUid, getState, mutate, onCreate, type SandboxState } from "./store";
+
+const BUFFER_MINUTES = 10;
+const MIN_GAP_MINUTES = 45;
+const MINUTE = 60000;
+
+const routing: RoutingProvider = { getTravelTime: async (req) => estimateRoute(req) };
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const newId = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+function say(s: SandboxState, id: string, text: string, related: { stopId?: string; pollId?: string } = {}): void {
+  if (s.messages.some((m) => m.id === id)) return;
+  s.messages.push({
+    id,
+    senderId: "thirdFriend",
+    text,
+    source: "agent",
+    createdAt: new Date(),
+    relatedStopId: related.stopId ?? null,
+    relatedPollId: related.pollId ?? null,
+    idempotencyKey: id,
+    extractedIntentStatus: "skipped",
+  });
+}
+
+function travel(prev: TripStop, next: TripStop, mode: TransportLeg["mode"]) {
+  return estimateRoute({
+    origin: { lat: prev.lat, lng: prev.lng },
+    destination: { lat: next.lat, lng: next.lng },
+    mode,
+    departureTime: prev.endTime,
+  });
+}
+
+/** Keeps the chosen mode where there is one; otherwise walks short hops and rides long ones. */
+function legBetween(prev: TripStop, next: TripStop): TransportLeg {
+  let mode = next.transportFromPrevious?.mode ?? "walk";
+  if (mode === "walk" && travel(prev, next, "walk").durationMinutes > 30) mode = "transit";
+  const route = travel(prev, next, mode);
+  return {
+    mode,
+    label: `From ${prev.name}`,
+    durationMinutes: route.durationMinutes,
+    estimatedCostPerPerson: route.estimatedCostPerPerson ?? null,
+    distanceMeters: route.distanceMeters,
+    reliability: route.reliability,
+    scenic: mode === "ferry",
+  };
+}
+
+function refreshAnalysis(s: SandboxState): void {
+  s.analysis = {
+    planVersion: s.trip.activePlanVersion,
+    budget: computeBudget(s.stops, s.trip.settings, s.trip.members.length, s.polls, tripDayCount(s.trip)),
+    feasibility: computeFeasibility(s.conflicts),
+    fairness: computeFairness(s.preferences, s.messages, s.trip.members),
+    preferenceSummary: computePreferenceSummary(s.preferences),
+    unresolvedDecisionCount: computeUnresolvedDecisionCount(s.polls, s.conflicts),
+    updatedAt: new Date(),
+  };
+}
+
+/** Synchronous half of the re-plan: legs, conflicts, stale cleanup. */
+function checkPlan(s: SandboxState, announce: boolean): void {
+  const pairs = getAdjacentPairs(s.stops);
+  const arrivals = new Set(pairs.map(([, next]) => next.id));
+  for (const stop of s.stops) if (!arrivals.has(stop.id)) stop.transportFromPrevious = null;
+
+  const staleConflicts = new Set(findStaleConflictIds(s.conflicts, s.stops));
+  for (const c of s.conflicts) if (staleConflicts.has(c.id)) c.resolved = true;
+  const staleRecs = new Set(findStaleRecommendationIds(s.recommendations, s.stops));
+  for (const r of s.recommendations) if (staleRecs.has(r.id)) r.status = "dismissed";
+
+  for (const [prev, next] of pairs) {
+    const target = s.stops.find((x) => x.id === next.id)!;
+    target.transportFromPrevious = legBetween(prev, next);
+    const travelMinutes = target.transportFromPrevious.durationMinutes;
+    const gap = Math.round((next.startTime.getTime() - prev.endTime.getTime()) / MINUTE);
+    const result = classifyConflict(travelMinutes, gap, BUFFER_MINUTES);
+    const id = `conflict-${[prev.id, next.id].sort().join("-")}`;
+    const existing = s.conflicts.find((c) => c.id === id);
+
+    if (!result) {
+      if (existing && !existing.resolved) {
+        existing.resolved = true;
+        existing.updatedAt = new Date();
+        if (announce) {
+          say(
+            s,
+            newId(`${id}-resolved`),
+            conflictResolvedMessage({ fromName: prev.name, toName: next.name, idempotencyKey: id }),
+            { stopId: next.id },
+          );
+        }
+      }
+      continue;
+    }
+
+    const changed = !existing || existing.resolved || existing.severity !== result.severity;
+    const conflict = {
+      id,
+      type: "travel_time" as const,
+      severity: result.severity,
+      affectedStopIds: [prev.id, next.id],
+      travelTimeMinutes: travelMinutes,
+      availableGapMinutes: gap,
+      estimatedOverrunMinutes: result.overrunMinutes,
+      explanation: conflictMessage({
+        severity: result.severity,
+        fromName: prev.name,
+        toName: next.name,
+        travelMinutes,
+        gapMinutes: gap,
+        idempotencyKey: id,
+      }),
+      suggestedFixes: [
+        {
+          id: "fix-move-stop",
+          label: `Move ${next.name} later`,
+          action: "move_stop" as const,
+          payload: { stopId: next.id, addMinutes: result.overrunMinutes },
+        },
+      ],
+      idempotencyKey: id,
+      resolved: false,
+      planVersion: s.trip.activePlanVersion,
+      createdAt: existing?.createdAt ?? new Date(),
+      updatedAt: new Date(),
+    };
+    s.conflicts = [...s.conflicts.filter((c) => c.id !== id), conflict];
+    if (announce && changed) say(s, newId(`${id}-msg`), conflict.explanation, { stopId: next.id });
+  }
+  // An offer only stands while its gap does. Dropping it (not dismissing it) lets it return if the gap does.
+  s.recommendations = s.recommendations.filter((r) => {
+    if (r.status !== "active" || r.type !== "gap_fill") return true;
+    const pair = pairs.find(([a, b]) => r.relatedStopIds[0] === a.id && r.relatedStopIds[1] === b.id);
+    return pair !== undefined && spareBetween(...pair) >= MIN_GAP_MINUTES;
+  });
+  refreshAnalysis(s);
+}
+
+/** Free minutes between two stops after travel and buffer. */
+function spareBetween(prev: TripStop, next: TripStop): number {
+  const leg = next.transportFromPrevious?.durationMinutes ?? 0;
+  return (next.startTime.getTime() - prev.endTime.getTime()) / MINUTE - leg - BUFFER_MINUTES;
+}
+
+/** Finds one good stop for each long open gap. Never re-asks about a decided gap. */
+async function fillGaps(announce: boolean): Promise<void> {
+  const s = getState();
+  for (const [prev, next] of getAdjacentPairs(s.stops)) {
+    const spare = spareBetween(prev, next);
+    const id = `rec-gapfill-${prev.id}-${next.id}`;
+    if (spare < MIN_GAP_MINUTES || s.recommendations.some((r) => r.id === id)) continue;
+
+    const ranked = await scoreGapFill(
+      {
+        prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime },
+        next: { lat: next.lat, lng: next.lng, startTime: next.startTime },
+        spareMinutes: spare,
+        confirmedPreferences: s.preferences,
+        budgetPerPerson: s.trip.settings.budgetPerPerson,
+        excludePlaceIds: s.stops.map((x) => x.placeId),
+      },
+      { places: mockPlacesProvider, routing },
+    );
+    const best = ranked[0];
+    if (!best) continue;
+    const hours = Math.floor(spare / 60);
+    const free = hours >= 1 ? `${hours} free hour${hours === 1 ? "" : "s"}` : `${Math.round(spare)} free minutes`;
+
+    mutate((d) => {
+      // The plan may have changed while scoring.
+      const pair = getAdjacentPairs(d.stops).find(([a, b]) => a.id === prev.id && b.id === next.id);
+      if (!pair || spareBetween(...pair) < MIN_GAP_MINUTES || d.recommendations.some((r) => r.id === id)) return;
+      d.recommendations.push({
+        id,
+        type: "gap_fill",
+        proposedStopIds: [],
+        recommendation: {
+          placeId: best.placeId,
+          name: best.name,
+          category: best.category,
+          lat: best.lat,
+          lng: best.lng,
+          costPerPerson: best.costPerPerson,
+          detourMinutes: best.detourMinutes,
+          rating: best.rating,
+          reviewCount: best.reviewCount,
+          alternatives: ranked.slice(1).filter((c) => c.category !== best.category).slice(0, 2),
+        },
+        explanation: [`You have about ${free} between ${prev.name} and ${next.name}.`, ...best.reasons],
+        relatedStopIds: [prev.id, next.id],
+        idempotencyKey: id,
+        createdAt: new Date(),
+        expiresAt: null,
+        status: "active",
+        planVersion: d.trip.activePlanVersion,
+      });
+      if (announce) {
+        say(
+          d,
+          `${id}-msg`,
+          gapFillMessage({
+            spareMinutes: Math.round(spare),
+            fromName: prev.name,
+            toName: next.name,
+            placeName: best.name,
+            detourMinutes: best.detourMinutes,
+            idempotencyKey: id,
+          }),
+          { stopId: next.id },
+        );
+      }
+    });
+  }
+}
+
+/** Fire-and-forget re-plan after a schedule change, like the stop-write trigger. */
+async function replan(): Promise<void> {
+  await wait(450);
+  mutate((s) => checkPlan(s, true));
+  await fillGaps(true);
+}
+
+async function loadSuggestions(): Promise<void> {
+  const s = getState();
+  if (s.suggestions.length > 0) return;
+  const candidates = await mockPlacesProvider.searchCandidates({
+    center: { lat: s.trip.destinationLat ?? 40.7128, lng: s.trip.destinationLng ?? -74.006 },
+    categories: [],
+    radiusMeters: 7000,
+    hardConstraints: [],
+  });
+  const ranked = rankSuggestionCandidates({
+    candidates,
+    existingPlaceIds: s.stops.map((x) => x.placeId),
+    confirmedPreferences: s.preferences,
+    budgetPerPerson: s.trip.settings.budgetPerPerson,
+    limit: 8,
+  });
+  mutate((d) => {
+    if (d.suggestions.length > 0) return;
+    d.suggestions = ranked.map(({ candidate, score }) => ({
+      id: candidate.placeId,
+      placeId: candidate.placeId,
+      name: candidate.name,
+      category: candidate.categories[0] ?? "activity",
+      lat: candidate.lat,
+      lng: candidate.lng,
+      rating: candidate.rating ?? null,
+      reviewCount: candidate.reviewCount ?? null,
+      estimatedCostPerPerson: candidate.estimatedCostPerPerson ?? null,
+      priceLevel: candidate.priceLevel ?? null,
+      score,
+      providerAttribution: candidate.providerAttribution ?? null,
+      providerUrl: null,
+      sourceStopId: null,
+      status: "active",
+      requestedDay: null,
+      requestedStartTime: null,
+      requestedByUid: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+  });
+}
+
+onCreate((s) => checkPlan(s, false));
+
+// --- Actions (same names and shapes as src/lib/actions.ts) ------------------
+
+export async function sendChatMessage(input: { uid: string; name: string; text: string }): Promise<void> {
+  const id = newId("msg");
+  const analyse = getState().trip.settings.privacyMode === "chat_analysis_on";
+  mutate((s) => {
+    s.messages.push({
+      id,
+      senderId: input.uid,
+      senderName: input.name,
+      text: input.text,
+      source: "user",
+      createdAt: new Date(),
+      relatedStopId: null,
+      relatedPollId: null,
+      idempotencyKey: null,
+      extractedIntentStatus: analyse ? "pending" : "skipped",
+    });
+  });
+  if (analyse) void hear(id, input.text);
+}
+
+async function hear(messageId: string, text: string): Promise<void> {
+  const [{ intents }] = await Promise.all([
+    mockLlmProvider.extractPreferences({ message: text, existingPreferences: [] }),
+    wait(700),
+  ]);
+  mutate((s) => {
+    const message = s.messages.find((m) => m.id === messageId);
+    if (!message) return; // the demo was started over in the meantime
+    message.extractedIntentStatus = "processed";
+    const known = new Set(
+      s.preferences.filter((p) => p.status !== "dismissed").map((p) => `${p.category}:${p.value}`),
+    );
+    const fresh = intents.filter((i) => !known.has(`${i.category}:${i.value}`));
+    fresh.forEach((intent, i) => {
+      s.preferences.push({
+        id: `pref-${messageId}-${i}`,
+        category: intent.category,
+        value: intent.value,
+        label: intent.label,
+        strength: intent.sentiment === "require" ? 1 : intent.sentiment === "avoid" ? 0.8 : 0.6,
+        confidence: intent.confidence,
+        sourceMessageId: messageId,
+        proposedBy: "thirdFriend",
+        confirmedBy: [],
+        status: "suggested",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    });
+    if (fresh.length > 0) {
+      const id = `heard-${messageId}`;
+      const summaryLine = fresh.map((i) => i.label.toLowerCase()).join(", ");
+      say(s, id, preferencesHeardMessage({ summaryLine, idempotencyKey: id }));
+    }
+  });
+}
+
+export function setPreference(id: string, patch: Partial<TripPreference>, uid?: string): void {
+  mutate((s) => {
+    const pref = s.preferences.find((p) => p.id === id);
+    if (!pref) return;
+    Object.assign(pref, patch, { updatedAt: new Date() });
+    if (uid && !pref.confirmedBy.includes(uid)) pref.confirmedBy.push(uid);
+    if (s.polls.every((p) => p.category !== "transport") && shouldCreateTransportPoll(s.preferences)) {
+      const pollId = "poll-transport-auto";
+      const pair = getAdjacentPairs(s.stops)[0];
+      s.polls.push({
+        ...(pair ? priceTransportPoll(STANDARD_TRANSPORT_POLL, ...pair) : STANDARD_TRANSPORT_POLL),
+        relatedStopIds: pair?.map((x) => x.id),
+        id: pollId,
+        createdAt: new Date(),
+      });
+      say(
+        s,
+        `${pollId}-created`,
+        pollCreatedMessage({
+          question: STANDARD_TRANSPORT_POLL.question,
+          recommendedTitle: "ferry + subway",
+          idempotencyKey: pollId,
+        }),
+        { pollId },
+      );
+    }
+    refreshAnalysis(s);
+  });
+}
+
+export function addPreferences(
+  uid: string,
+  entries: Array<{ category: PreferenceCategory; value: string; label: string }>,
+): void {
+  mutate((s) => {
+    for (const entry of entries) {
+      s.preferences.push({
+        ...entry,
+        id: newId("pref"),
+        strength: 1,
+        sourceMessageId: null,
+        proposedBy: uid,
+        confirmedBy: [uid],
+        status: "confirmed",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+    refreshAnalysis(s);
+  });
+}
+
+function castVote(pollId: string, uid: string, optionId: string): void {
+  mutate((s) => {
+    const poll = s.polls.find((p) => p.id === pollId);
+    if (!poll || poll.status !== "open") return;
+    const votes = (s.pollVotes[pollId] ?? []).filter((v) => v.uid !== uid);
+    votes.push({ uid, optionId, updatedAt: new Date() });
+    s.pollVotes[pollId] = votes;
+
+    const outcome = resolvePollOutcome({ poll, votes, memberCount: s.trip.members.length });
+    if (outcome.status === "open") return;
+    poll.status = outcome.status;
+    poll.resolutionOptionId = outcome.resolutionOptionId;
+    const winner = poll.options.find((o) => o.id === outcome.resolutionOptionId) ?? null;
+    say(
+      s,
+      `poll-resolved-${pollId}`,
+      pollResolvedMessage({
+        question: poll.question,
+        winningTitle: winner?.title ?? null,
+        idempotencyKey: pollId,
+      }),
+      { pollId },
+    );
+
+    const mode = winner?.id.includes("ferry") ? "ferry" : winner?.id.includes("uber") ? "uber" : "rental_car";
+    const arriving = s.stops.find((x) => x.id === poll.relatedStopIds?.[1]);
+    if (winner && arriving?.transportFromPrevious) arriving.transportFromPrevious.mode = mode;
+    checkPlan(s, true);
+  });
+}
+
+export function votePoll(pollId: string, uid: string, optionId: string): void {
+  castVote(pollId, uid, optionId);
+  void letFriendsVote(pollId);
+}
+
+/** The other three travellers are scripted (the demo banner says so) unless another tab is playing them. */
+async function letFriendsVote(pollId: string): Promise<void> {
+  const run = getState().trip.createdAt.getTime();
+  for (const uid of [DEMO_MEMBERS.sam, DEMO_MEMBERS.taylor, DEMO_MEMBERS.alex]) {
+    await wait(1300);
+    const s = getState();
+    if (s.trip.createdAt.getTime() !== run) return; // started over
+    const poll = s.polls.find((p) => p.id === pollId);
+    if (!poll || poll.status !== "open") return;
+    const played = uid === getSandboxUid() || Date.now() - (s.presence[uid] ?? 0) < 40_000;
+    const voted = s.pollVotes[pollId]?.some((v) => v.uid === uid);
+    if (!played && !voted) castVote(pollId, uid, poll.recommendedOptionId);
+  }
+}
+
+export function updateStopSchedule(
+  stopId: string,
+  patch: Pick<TripStop, "day" | "startTime" | "endTime">,
+): void {
+  mutate((s) => {
+    const stop = s.stops.find((x) => x.id === stopId);
+    if (stop) Object.assign(stop, patch, { updatedAt: new Date() });
+  });
+  void replan();
+}
+
+function addStop(
+  s: SandboxState,
+  input: Pick<TripStop, "id" | "placeId" | "name" | "category" | "lat" | "lng" | "day" | "startTime" | "endTime"> & {
+    cost: number | null;
+    rating: number | null;
+    reviewCount: number | null;
+    score: number;
+    reasons: string[];
+    createdBy: string;
+  },
+): void {
+  const { cost, rating, reviewCount, score, reasons, ...rest } = input;
+  s.trip.activePlanVersion += 1;
+  s.stops.push({
+    ...rest,
+    estimatedCostPerPerson: cost,
+    transportFromPrevious: null,
+    quality: {
+      provider: "mock",
+      rating,
+      reviewCount,
+      reviewConfidence: null,
+      qualityScore: score,
+      priceLevel: null,
+      providerAttribution: "Sample data",
+      providerUrl: null,
+    },
+    fitReasons: reasons,
+    status: "confirmed",
+    planVersion: s.trip.activePlanVersion,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+}
+
+export function decideRecommendation(id: string, status: "accepted" | "dismissed"): void {
+  mutate((s) => {
+    const rec = s.recommendations.find((r) => r.id === id);
+    if (!rec || rec.status !== "active") return;
+    rec.status = status;
+    if (status !== "accepted") return;
+
+    const prev = s.stops.find((x) => x.id === rec.relatedStopIds[0]);
+    const next = s.stops.find((x) => x.id === rec.relatedStopIds[1]);
+    if (!prev || !next) return;
+    const place = rec.recommendation as {
+      placeId: string;
+      name: string;
+      category: string;
+      lat: number;
+      lng: number;
+      costPerPerson: number | null;
+      rating: number | null;
+      reviewCount: number | null;
+    };
+    const there = travel(prev, { ...next, lat: place.lat, lng: place.lng }, "walk").durationMinutes;
+    // Round to the next five minutes: "12:27" reads like a machine wrote it.
+    const earliest = prev.endTime.getTime() + (there + BUFFER_MINUTES) * MINUTE;
+    const start = new Date(Math.ceil(earliest / (5 * MINUTE)) * 5 * MINUTE);
+    addStop(s, {
+      id: `stop-from-${id}`,
+      placeId: place.placeId,
+      name: place.name,
+      category: mapToStopCategory([place.category]),
+      lat: place.lat,
+      lng: place.lng,
+      day: prev.day,
+      startTime: start,
+      endTime: new Date(start.getTime() + 60 * MINUTE),
+      cost: place.costPerPerson,
+      rating: place.rating,
+      reviewCount: place.reviewCount,
+      score: 85,
+      reasons: rec.explanation.slice(1),
+      createdBy: "thirdFriend",
+    });
+    const suggestion = s.suggestions.find((x) => x.placeId === place.placeId);
+    if (suggestion) suggestion.status = "added";
+    say(s, `accepted-${id}`, recommendationAcceptedMessage({ placeName: place.name, idempotencyKey: id }));
+    checkPlan(s, true);
+  });
+}
+
+export function addSuggestion(id: string, day: number, uid: string, startTime: Date): void {
+  mutate((s) => {
+    const item = s.suggestions.find((x) => x.id === id);
+    if (!item || item.status !== "active") return;
+    item.status = "added";
+    const category = mapToStopCategory([item.category]);
+    addStop(s, {
+      id: `stop-from-suggestion-${id}`,
+      placeId: item.placeId,
+      name: item.name,
+      category,
+      lat: item.lat,
+      lng: item.lng,
+      day,
+      startTime,
+      endTime: new Date(startTime.getTime() + (category === "meal" ? 75 : 60) * MINUTE),
+      cost: item.estimatedCostPerPerson,
+      rating: item.rating,
+      reviewCount: item.reviewCount,
+      score: item.score,
+      reasons: [`${DEMO_MEMBER_NAMES[uid] ?? "Someone"} added this`],
+      createdBy: uid,
+    });
+  });
+  void replan();
+}
+
+export function dismissSuggestion(id: string): void {
+  mutate((s) => {
+    const item = s.suggestions.find((x) => x.id === id);
+    if (item) item.status = "dismissed";
+  });
+}
+
+export function updateSettings(patch: Partial<TripSettings>): void {
+  mutate((s) => {
+    Object.assign(s.trip.settings, patch);
+    refreshAnalysis(s);
+  });
+}
+
+export function heartbeat(uid: string): void {
+  mutate((s) => {
+    s.presence[uid] = Date.now();
+  });
+}
+
+export function leave(uid: string): void {
+  mutate((s) => {
+    delete s.presence[uid];
+  });
+}
+
+export async function openRoom(): Promise<void> {
+  await loadSuggestions();
+}

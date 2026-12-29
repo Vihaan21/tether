@@ -26,6 +26,8 @@
  */
 import { logger } from "firebase-functions/v2";
 import { config } from "../../config";
+import { fetchJson } from "../../utils/http";
+import { extractedIntentSchema } from "../../utils/validation";
 import type { ExtractedIntent, TripPreference } from "../../types/tripTypes";
 import type { LlmProvider } from "./llmProvider";
 
@@ -89,31 +91,12 @@ type GrokChatResponse = {
   choices?: Array<{ message?: { content?: string } }>;
 };
 
-async function callGrok(body: Record<string, unknown>, attempt = 0): Promise<GrokChatResponse> {
-  let res: Response;
-  try {
-    res = await fetch(GROK_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.grokApiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    // Network-level failure — one retry only (SPEC.md Section 13.4).
-    if (attempt === 0) return callGrok(body, attempt + 1);
-    throw err;
-  }
-
-  if (!res.ok) {
-    if (res.status >= 500 && attempt === 0) {
-      return callGrok(body, attempt + 1);
-    }
-    throw new Error(`Grok API error: ${res.status}`);
-  }
-
-  return (await res.json()) as GrokChatResponse;
+async function callGrok(body: Record<string, unknown>): Promise<GrokChatResponse> {
+  return fetchJson<GrokChatResponse>(GROK_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.grokApiKey}` },
+    body: JSON.stringify(body),
+  });
 }
 
 export class GrokLlmProvider implements LlmProvider {
@@ -143,11 +126,7 @@ export class GrokLlmProvider implements LlmProvider {
     if (!content) {
       throw new Error("GrokLlmProvider: empty response content");
     }
-    // Intentionally NOT validated against extractedIntentSchema here — the
-    // caller (extractPreferencesOnMessageWrite.ts) already re-validates
-    // every provider's output the same way, mock or real, per SPEC.md
-    // Section 12.1 ("Validate returned JSON against a runtime schema").
-    return JSON.parse(content) as ExtractedIntent;
+    return extractedIntentSchema.parse(JSON.parse(content));
   }
 
   async generateCommentary(input: { eventType: string; facts: Record<string, unknown> }): Promise<string> {
@@ -180,6 +159,6 @@ export const grokLlmProvider = new GrokLlmProvider();
 export function logGrokFailure(context: Record<string, unknown>, err: unknown): void {
   logger.error("GrokLlmProvider call failed", {
     ...context,
-    error: err instanceof Error ? err.message : "unknown error",
+    error: err instanceof Error ? err.name : "unknown error",
   });
 }

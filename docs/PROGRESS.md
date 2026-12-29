@@ -1,4 +1,49 @@
-# Tether — Progress Summary & Cursor Handoff
+# Tether build log
+
+## December 2026 rebuild
+
+Read this first. Everything below it is the original hackathon log and describes
+screens and files that have since been replaced.
+
+**Interface.** `src/components` and `src/routes` were rebuilt. A day is drawn as a
+transit line (`plan/DayLine.tsx`), and a connection that can't be made breaks it.
+Chat, plan and decisions sit side by side on desktop and become tabs on a phone.
+The final itinerary is a printable sheet with a calendar export.
+
+**Demo without setup.** `/trip/demo` runs in the browser (`src/lib/sandbox`). It
+imports the same pure modules the Cloud Functions use, keeps state in
+localStorage, and syncs between tabs.
+
+**API fixes.**
+
+- Google Routes rejected past departure times, so any trip whose dates had passed
+  silently used sample routes. Times are now moved to a valid week or left out.
+- The default Grok model had been retired. The default is now
+  `grok-4.20-0309-non-reasoning`, and a failed or malformed reply falls back to the
+  built-in extractor.
+- Every provider call has an 8 second limit and one retry.
+- Google place types are mapped to Tether's categories, and opening hours count.
+- An unknown destination no longer becomes New York.
+- Times use the destination's time zone on the server and in the client
+  (`src/lib/wallClock.ts`).
+- Moving a stop clears conflicts and suggestions that no longer apply.
+- A settled transport vote now changes the leg it was about.
+
+**Bugs found while testing.**
+
+- The "Your trips" list was always denied by `firestore.rules`. The rule used
+  `get()` on the trip's own path, which a list query can't satisfy.
+- The budget compared a whole trip's cost to a per-day limit.
+- User profiles stored email addresses that any signed-in user could read.
+
+**Map.** Mapbox was replaced by MapLibre with OpenFreeMap tiles, which need no key.
+
+**Not verified.** The Grok, Google and Mapbox calls have automated tests against
+stubbed responses. They have not been run with live keys.
+
+---
+
+# Original hackathon log
 
 **Purpose of this document:** a complete, in-depth account of what has been built and
 verified so far, so work can continue in Cursor (or any other environment) without

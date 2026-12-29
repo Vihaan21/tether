@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { buildDemoBundle } from "../../functions/src/seed/fixtures";
+import { buildCalendar } from "./calendar";
+import { formatDateRange, formatDuration, toDateInput } from "./format";
+import { slotFor, stopsOnDay, toHhMm, tripDayCount } from "./plan";
+import { parseTripCode } from "./tripId";
+import { fromWallClock, toWallClock } from "./wallClock";
+
+const { trip, stops } = buildDemoBundle(new Date("2026-12-29T12:00:00"), "demo");
+
+describe("plan helpers", () => {
+  it("counts days inclusively and sorts each day", () => {
+    expect(tripDayCount(trip)).toBe(2);
+    const times = stopsOnDay(stops, 1).map((s) => s.startTime.getTime());
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+
+  it("drops a stop shortly after the one it was dropped on", () => {
+    const [first] = stopsOnDay(stops, 1);
+    const slot = slotFor(trip, stops, 1, first);
+    expect(slot.getTime() - first.endTime.getTime()).toBeGreaterThanOrEqual(15 * 60000);
+    expect(slot.getMinutes() % 5).toBe(0);
+  });
+
+  it("starts an empty day late in the morning", () => {
+    expect(toHhMm(slotFor(trip, [], 2, "end"))).toBe("11:00");
+  });
+});
+
+describe("formatting", () => {
+  it("reads naturally", () => {
+    expect(formatDuration(209)).toBe("3 hr 29 min");
+    expect(formatDuration(60)).toBe("1 hr");
+    expect(formatDateRange(new Date(2027, 0, 2), new Date(2027, 0, 3))).toBe("Jan 2 to 3");
+    expect(formatDateRange(new Date(2027, 0, 30), new Date(2027, 1, 1))).toBe("Jan 30 to Feb 1");
+  });
+
+  it("keeps the local date late in the evening", () => {
+    expect(toDateInput(new Date(2027, 0, 2, 23, 30))).toBe("2027-01-02");
+  });
+
+  it("accepts an invite link or a bare code", () => {
+    expect(parseTripCode("https://tether.example/trip/abc123?x=1")).toBe(parseTripCode("abc123"));
+  });
+});
+
+describe("destination clock", () => {
+  it("keeps 7pm as 7pm in the trip's zone, through a clock change", () => {
+    for (const day of [new Date(2027, 0, 2, 19, 0), new Date(2027, 2, 28, 19, 0), new Date(2027, 6, 2, 19, 0)]) {
+      for (const zone of ["Europe/Lisbon", "Asia/Tokyo", "America/Los_Angeles"]) {
+        expect(toWallClock(fromWallClock(day, zone), zone)).toEqual(day);
+      }
+    }
+    expect(fromWallClock(new Date(2027, 0, 2, 19, 0), "Asia/Tokyo").toISOString()).toBe("2027-01-02T10:00:00.000Z");
+  });
+});
+
+describe("calendar export", () => {
+  it("writes one escaped event per stop", () => {
+    const text = buildCalendar(trip, [{ ...stops[0], name: "Lunch, then coffee; maybe" }]);
+    expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(text).toContain("SUMMARY:Lunch\\, then coffee\\; maybe\r\n");
+    expect(text).toMatch(/DTSTART:\d{8}T113000\r\n/);
+  });
+});
