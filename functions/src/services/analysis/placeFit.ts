@@ -40,13 +40,21 @@ export function interestStrength(categories: string[], prefs: TripPreference[]):
 }
 
 /** What kind of place a planned stop is. Stops only store a broad category, so the name fills in the rest. */
-export function kindOfStop(stop: Pick<TripStop, "category" | "name">): string {
+export function kindOfStop(stop: Pick<TripStop, "category" | "name" | "kinds">): string {
   if (stop.category !== "activity") return stop.category;
+  if (stop.kinds?.length) return stop.kinds[0];
   if (/museum|galler/i.test(stop.name)) return "museum";
   if (/\bpark\b|garden|beach/i.test(stop.name)) return "outdoor";
   if (/\bmarket\b/i.test(stop.name)) return "market";
   if (/shop|store|boutique|mall\b/i.test(stop.name)) return "shopping";
   return "activity";
+}
+
+/** Everything a planned stop counts as, for checking it against what people asked for. */
+export function placeKinds(stop: Pick<TripStop, "category" | "name" | "kinds">): string[] {
+  if (stop.kinds?.length) return stop.kinds;
+  const kind = kindOfStop(stop);
+  return [kind === "meal" ? "food" : kind];
 }
 
 /** When the group already eats that day, so nobody is offered a second lunch. */

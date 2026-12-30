@@ -27,7 +27,8 @@ import {
   tripDoc,
 } from "./firestore";
 import { normalizeTripId } from "./tripId";
-import { fromWallClock } from "./wallClock";
+import { fromWallClock, toWallClock } from "./wallClock";
+import type { Draft } from "../../functions/src/services/analysis/draftPlan";
 import type { PreferenceCategory, TripMessage, TripPreference, TripSettings, TripStop } from "../types/trip";
 
 function newId(prefix: string): string {
@@ -247,6 +248,35 @@ export async function createTrip(input: {
   } catch (err) {
     throw callableError(err, "Couldn't create the trip. Try again.");
   }
+}
+
+export type DraftOffer = { draftId: string; drafts: Draft[] };
+
+async function callDraft<T>(input: Record<string, unknown>): Promise<T> {
+  try {
+    return (await httpsCallable<Record<string, unknown>, T>(functions, "draftTrip")(input)).data;
+  } catch (err) {
+    throw callableError(err, "Couldn't draft a plan. Try again.");
+  }
+}
+
+/** Asks for plans for the empty days. Nothing changes until applyDraft. */
+export async function proposeDrafts(tripId: string, timeZone?: string): Promise<DraftOffer> {
+  if (isSandboxTrip(tripId)) return { draftId: "", drafts: await demo.proposeDrafts() };
+  const offer = await callDraft<DraftOffer>({ tripId, action: "propose" });
+  const local = (d: Date) => toWallClock(new Date(d), timeZone);
+  return { ...offer, drafts: offer.drafts.map((d) => ({ ...d, stops: d.stops.map((s) => ({ ...s, startTime: local(s.startTime), endTime: local(s.endTime) })) })) };
+}
+
+/** Adds the chosen draft. Resolves to a function that takes it out again. */
+export async function applyDraft(tripId: string, uid: string, offer: DraftOffer, draft: Draft): Promise<() => Promise<void>> {
+  if (isSandboxTrip(tripId)) {
+    const id = demo.applyDraft(draft, uid);
+    return async () => demo.undoDraft(id);
+  }
+  const { draftId } = offer;
+  await callDraft({ tripId, action: "apply", draftId, style: draft.style });
+  return async () => void (await callDraft({ tripId, action: "undo", draftId }));
 }
 
 export async function joinTrip(tripId: string): Promise<void> {

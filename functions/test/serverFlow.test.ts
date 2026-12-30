@@ -16,6 +16,7 @@ vi.mock("firebase-functions/v2/https", () => ({ onCall: (...a: any[]) => a.at(-1
 vi.mock("firebase-admin/firestore", () => ({ FieldValue: { serverTimestamp: () => new Date() } }));
 import { checkNeighborConflicts, onPreferenceChanged } from "../src/triggers/checkNeighborConflicts";
 import { extractPreferencesOnMessageWrite } from "../src/triggers/extractPreferencesOnMessageWrite";
+import { draftTrip } from "../src/triggers/draftTrip";
 import { onRecommendationAccepted } from "../src/triggers/generateGapFillRecommendation";
 import { ensureTripSuggestions, onSuggestionAddedToPlan } from "../src/triggers/tripSuggestions";
 import { priceTransportPoll, STANDARD_TRANSPORT_POLL } from "../src/services/analysis/transportPoll";
@@ -23,7 +24,7 @@ import { priceTransportPoll, STANDARD_TRANSPORT_POLL } from "../src/services/ana
 let db: MockDb;
 // July in New York is four hours behind UTC.
 const at = (hour: number, minute = 0) => new Date(Date.UTC(2027, 6, 10, hour + 4, minute));
-const run = async (fn: any, event: any) => { const p = fn(event); await vi.advanceTimersByTimeAsync(2000); return p; };
+const run = async (fn: any, event: any) => { const p = fn(event); p?.catch?.(() => undefined); await vi.advanceTimersByTimeAsync(2000); return p; };
 const all = (kind: string) => [...db.records.entries()].filter(([k]) => k.startsWith(`trips/t/${kind}/`)).map(([k, v]) => ({ id: k.split("/").at(-1)!, ...v }) as any);
 const stop = (id: string, from: Date, to: Date, extra = {}) => ({ placeId: `p-${id}`, name: id, category: "activity", lat: 40.7034, lng: -73.9948, day: 1, status: "confirmed", startTime: from, endTime: to, estimatedCostPerPerson: 0, transportFromPrevious: null, createdAt: new Date(0), updatedAt: new Date(0), ...extra });
 const doc = (data: any) => ({ exists: !!data, data: () => data });
@@ -199,5 +200,51 @@ describe("changing your mind on a real trip", () => {
     await setStatus("b", "confirmed");
     expect(offer()).toBeTruthy();
     expect(offer().recommendation.placeId).not.toBe(rec.recommendation.placeId);
+  });
+});
+
+describe("drafting a real trip", () => {
+  const call = (data: any, uid = "u1") => run(draftTrip, { auth: { uid }, data: { tripId: "t", ...data } });
+
+  it("drafts, applies exactly what was shown, and takes it back out", async () => {
+    await confirm("interest", "museum", "Museums");
+    await confirm("constraint", "vegetarian", "Vegetarian only");
+    const offerOf = await call({ action: "propose" });
+    expect(all("stops")).toEqual([]); // looking changes nothing
+    const pickOne = offerOf.drafts[0];
+    await call({ action: "apply", draftId: offerOf.draftId, style: pickOne.style });
+    await call({ action: "apply", draftId: offerOf.draftId, style: pickOne.style }); // double click
+    const stops = all("stops");
+    expect(stops.map((s) => s.name).sort()).toEqual(pickOne.stops.map((s: any) => s.name).sort());
+    expect(stops.every((s) => s.status === "proposed" && s.createdBy === "u1" && s.startTime instanceof Date)).toBe(true);
+    expect(stops.map((s) => s.name)).not.toContain("Katz's Delicatessen");
+    // Lunch is at lunchtime in New York, not in UTC.
+    const lunch = stops.filter((s) => s.day === 1 && s.category === "meal").map((s) => s.startTime.getUTCHours() - 4).sort()[0];
+    expect(lunch).toBeGreaterThanOrEqual(12);
+    expect(lunch).toBeLessThan(15);
+    expect(all("messages").filter((m) => m.id.startsWith("drafted-"))).toHaveLength(1);
+
+    for (const s of stops) await run(checkNeighborConflicts, { params: { tripId: "t", stopId: s.id }, data: { before: doc(null), after: doc(db.data(`trips/t/stops/${s.id}`)) } });
+    expect(all("conflicts").filter((c) => !c.resolved)).toEqual([]);
+    expect(all("stops").filter((s) => s.day === 1 && s.transportFromPrevious).length).toBeGreaterThan(1);
+
+    expect((await call({ action: "undo", draftId: offerOf.draftId })).removed).toBe(stops.length);
+    expect(all("stops")).toEqual([]);
+  });
+
+  it("only fills empty days and won't land on one somebody just planned", async () => {
+    await saveStop("mine", stop("mine", at(12), at(13)));
+    const offerOf = await call({ action: "propose" });
+    expect(offerOf.drafts.every((d: any) => d.stops.every((s: any) => s.day === 2))).toBe(true);
+    await saveStop("late", stop("late", new Date(at(12).getTime() + 86400000), new Date(at(13).getTime() + 86400000), { day: 2 }));
+    await expect(call({ action: "apply", draftId: offerOf.draftId, style: "best" })).rejects.toThrow(/failed-precondition/);
+    await expect(call({ action: "propose" })).rejects.toThrow(/failed-precondition/);
+  });
+
+  it("refuses strangers, old drafts and unknown actions", async () => {
+    await expect(call({ action: "propose" }, "stranger")).rejects.toThrow(/permission-denied/);
+    await expect(run(draftTrip, { data: { tripId: "t", action: "propose" } })).rejects.toThrow(/unauthenticated/);
+    await expect(call({ action: "apply", draftId: "old", style: "best" })).rejects.toThrow(/failed-precondition/);
+    await expect(call({ action: "book" })).rejects.toThrow(/invalid-argument/);
   });
 });

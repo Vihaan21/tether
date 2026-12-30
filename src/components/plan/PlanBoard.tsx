@@ -12,6 +12,7 @@ import {
   type CollisionDetection,
   type DragEndEvent,
 } from "@dnd-kit/core";
+import { DraftPlan } from "./DraftPlan";
 import { DayLine } from "./DayLine";
 import { NearbyPlaces } from "./NearbyPlaces";
 import { ScheduleModal } from "./ScheduleModal";
@@ -19,8 +20,8 @@ import { SkeletonList } from "../ui/Skeleton";
 import { addSuggestionToDay, setStopStatus, updateStopSchedule } from "../../lib/actions";
 import { formatTime } from "../../lib/format";
 import { announce, attempt, attemptWithUndo } from "../../lib/notify";
-import { atTime, bestSlot, minutesBetween, slotFor, stopsOnDay, toHhMm, tripDayCount } from "../../lib/plan";
-import type { Trip, TripConflict, TripRecommendation, TripStop, TripSuggestion } from "../../types/trip";
+import { atTime, bestSlot, emptyDays, minutesBetween, slotFor, stopsOnDay, toHhMm, tripDayCount } from "../../lib/plan";
+import type { Trip, TripConflict, TripPreference, TripRecommendation, TripStop, TripSuggestion } from "../../types/trip";
 
 type Editing =
   | { kind: "stop"; stop: TripStop; day: number; time: string }
@@ -38,6 +39,7 @@ export function PlanBoard({
   conflicts,
   recommendations,
   suggestions,
+  preferences,
   loading,
   uid,
   selectedStopId,
@@ -50,6 +52,7 @@ export function PlanBoard({
   conflicts: TripConflict[];
   recommendations: TripRecommendation[];
   suggestions: TripSuggestion[];
+  preferences: TripPreference[];
   loading: boolean;
   uid: string;
   selectedStopId: string | null;
@@ -68,6 +71,7 @@ export function PlanBoard({
   if (loading) return <SkeletonList rows={5} />;
 
   const days = Array.from({ length: tripDayCount(trip) }, (_, i) => i + 1);
+  const open = emptyDays(trip, stops);
   const dragged =
     stops.find((s) => s.id === draggingId)?.name ??
     suggestions.find((s) => `place-${s.id}` === draggingId)?.name;
@@ -140,6 +144,7 @@ export function PlanBoard({
       onDragCancel={() => setDraggingId(null)}
       onDragEnd={onDragEnd}
     >
+      {open.length > 0 && <DraftPlan trip={trip} days={open} preferences={preferences} uid={uid} />}
       <div className="flex flex-col gap-x-6 gap-y-8 md:flex-row md:overflow-x-auto md:pb-2">
         {days.map((day) => (
           <DayLine

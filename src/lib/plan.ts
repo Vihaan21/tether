@@ -19,6 +19,11 @@ export function stopsOnDay(stops: TripStop[], day: number): TripStop[] {
     .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 }
 
+/** Days with nothing planned, for Tether to offer a draft. */
+export function emptyDays(trip: Trip, stops: TripStop[]): number[] {
+  return Array.from({ length: tripDayCount(trip) }, (_, i) => i + 1).filter((day) => stopsOnDay(stops, day).length === 0);
+}
+
 export const toHhMm = (d: Date): string =>
   `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
@@ -97,6 +102,10 @@ export function bestSlot(trip: Trip, stops: TripStop[], place: Point & { categor
   }
   return { day: days[0], startTime: slotFor(trip, stops, days[0], "end", VISIT_MINUTES, place) };
 }
+
+/** "a", "a and b", "a, b and c". */
+export const inWords = (items: string[]): string =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
 export const minutesBetween = (a: Date, b: Date): number => Math.round((b.getTime() - a.getTime()) / MINUTE);
 

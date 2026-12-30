@@ -23,12 +23,23 @@ export function isValidTimeZone(value: string): boolean {
   }
 }
 
+// Building a formatter is slow and planning asks for the same few zones thousands of times.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatterFor(timeZone: string): Intl.DateTimeFormat {
+  let known = formatters.get(timeZone);
+  if (!known) {
+    known = new Intl.DateTimeFormat("en-US", {
+      timeZone, year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23",
+    });
+    formatters.set(timeZone, known);
+  }
+  return known;
+}
+
 export function calendarParts(date: Date, timeZone?: string) {
   if (!timeZone) return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(), hour: date.getHours(), minute: date.getMinutes(), second: date.getSeconds() };
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone, year: "numeric", month: "numeric", day: "numeric",
-    hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23",
-  }).formatToParts(date);
+  const parts = formatterFor(timeZone).formatToParts(date);
   const number = (name: string) => Number(parts.find((p) => p.type === name)?.value);
   return { year: number("year"), month: number("month"), day: number("day"), hour: number("hour"), minute: number("minute"), second: number("second") };
 }

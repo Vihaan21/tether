@@ -182,3 +182,10 @@ export function pollResolvedMessage(input: { question: string; winningTitle: str
     input.idempotencyKey,
   );
 }
+
+export function draftedMessage(input: { days: number; stops: number; costPerPerson: number; missing: string[] }): string {
+  const { days, stops, costPerPerson, missing } = input;
+  const span = days === 1 ? "the day" : `${days} days`;
+  const gap = missing.length ? ` I couldn't fit ${missing.slice(0, 2).map((m) => m.toLowerCase()).join(" or ")}.` : "";
+  return `I drafted ${span}: ${stops} stops, about $${Math.round(costPerPerson)} each.${gap} Move, swap or remove anything.`;
+}

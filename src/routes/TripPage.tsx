@@ -131,6 +131,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
           polls={polls}
           conflicts={conflicts}
           recommendations={recommendations}
+          stops={stops}
           onShowStop={showStop}
           onView={(next) => {
             setView(next);
@@ -197,6 +198,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
                 conflicts={conflicts}
                 recommendations={recommendations}
                 suggestions={suggestions}
+                preferences={preferences}
                 loading={stopsLoading}
                 uid={uid}
                 selectedStopId={selectedStopId}

@@ -98,7 +98,7 @@ function Budget({ analysis }: { analysis: TripAnalysis | null }) {
   return (
     <div className="hidden w-52 md:block" title={correctionSuggestion ?? undefined}>
       <p className="flex justify-between gap-2 text-sm tabular-nums">
-        <span className="font-bold">{formatCurrency(Math.round(estimatedPerPerson))} each</span>
+        <span className="font-bold">{estimatedPerPerson < 0.5 ? "$0" : formatCurrency(Math.round(estimatedPerPerson))} each</span>
         <span className="text-text-secondary">
           {targetPerPerson ? `of ${formatCurrency(targetPerPerson)}` : label}
         </span>

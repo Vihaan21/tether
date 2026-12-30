@@ -218,3 +218,37 @@ describe("changing your mind", () => {
     expect(stop("stop-museum").status).toBe("rejected");
   });
 });
+
+describe("drafting in the demo", () => {
+  const propose = async () => {
+    const pending = engine.proposeDrafts();
+    await vi.advanceTimersByTimeAsync(100);
+    return pending;
+  };
+
+  it("clears the plan, drafts a new one that works, and undoes both", async () => {
+    const original = getState().stops.map((s) => s.id);
+    const bringBack = engine.clearPlan();
+    expect(getState().stops).toEqual([]);
+    expect(getState().preferences.length).toBeGreaterThan(0);
+
+    const [best] = await propose();
+    const id = engine.applyDraft(best, "demo-alex");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getState().stops).toHaveLength(best.stops.length);
+    expect(getState().conflicts.filter((c) => !c.resolved)).toEqual([]);
+    expect(getState().analysis.budget.status).toBe("under");
+    // The price shown before choosing is the price in the header after.
+    expect(getState().analysis.budget.estimatedPerPerson).toBeCloseTo(best.costPerPerson, 1);
+
+    engine.undoDraft(id);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getState().stops).toEqual([]);
+    bringBack();
+    expect(getState().stops.map((s) => s.id)).toEqual(original);
+  });
+
+  it("has nothing to draft while every day has a plan", async () => {
+    expect(await propose()).toEqual([]);
+  });
+});

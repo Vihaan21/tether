@@ -6,11 +6,13 @@ export function Modal({
   open,
   onClose,
   title,
+  wide = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  wide?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -40,7 +42,7 @@ export function Modal({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="m-auto w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] max-w-md overflow-y-auto rounded-card border border-border bg-surface p-0 text-text-primary"
+      className={`m-auto w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] ${wide ? "max-w-2xl" : "max-w-md"} overflow-y-auto rounded-card border border-border bg-surface p-0 text-text-primary`}
     >
       <div className="p-5">
         <div className="mb-4 flex items-start justify-between gap-3">

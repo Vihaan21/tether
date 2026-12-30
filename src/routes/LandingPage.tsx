@@ -43,7 +43,7 @@ export default function LandingPage() {
           <TryListening />
         </div>
 
-        <section aria-label="A day from the demo trip">
+        {stopsOnDay(demo.stops, 1).length > 0 && <section aria-label="A day from the demo trip">
           <DndContext>
             <DayLine
               trip={demo.trip}
@@ -62,7 +62,7 @@ export default function LandingPage() {
               ? "That's the real planner. Everything it checks, it checks again on every change."
               : "Dinner is across the river. This one's live, so go ahead and fix it."}
           </p>
-        </section>
+        </section>}
       </div>
 
       <section className="mt-20 grid gap-x-12 gap-y-8 border-t border-border pt-10 md:grid-cols-3">

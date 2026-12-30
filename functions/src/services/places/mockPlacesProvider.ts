@@ -24,6 +24,12 @@ const CANDIDATES: PlaceCandidate[] = (
     ["place-superiority-burger", "Superiority Burger", ["food"], 40.7267, -73.9836, 4.5, 2100, 2, 20],
     ["place-morgan-library", "The Morgan Library", ["museum", "activity"], 40.7492, -73.9814, 4.7, 5200, 2, 25],
     ["place-village-vanguard", "Village Vanguard", ["nightlife", "activity"], 40.7361, -74.0018, 4.7, 3100, 3, 40],
+    // Already in the sample weekend, so these only come up once its plan is cleared.
+    ["place-chelsea-market", "Chelsea Market", ["food", "market", "shopping"], 40.7424, -74.0061, 4.6, 18700, 2, 18],
+    ["place-highline", "The High Line", ["outdoor", "activity", "scenic"], 40.7465, -74.0053, 4.7, 28000, 0, 0],
+    ["place-whitney", "Whitney Museum", ["museum", "activity"], 40.7396, -74.0089, 4.6, 6100, 2, 30],
+    ["place-julianas", "Juliana's Pizza", ["food"], 40.7027, -73.9934, 4.5, 7400, 2, 34],
+    ["place-diner", "Diner", ["food"], 40.7107, -73.9654, 4.5, 1450, 3, 48],
   ] as Array<[string, string, string[], number, number, number, number, number, number]>
 ).map(([placeId, name, categories, lat, lng, rating, reviewCount, priceLevel, estimatedCostPerPerson]) => ({
   placeId,
@@ -61,6 +67,10 @@ const SYNTHETIC_PLACES: Array<[string, string[]]> = [
   ["The Local Kitchen", ["food"]],
   ["Riverside Café", ["food"]],
   ["Market Street Eatery", ["food"]],
+  ["Garden Terrace", ["food"]],
+  ["Station Grill", ["food"]],
+  ["Harbor Kitchen", ["food"]],
+  ["The Corner Table", ["food"]],
   ["City Museum", ["museum", "activity"]],
   ["Central Gallery", ["museum", "activity"]],
   ["Old Town Walking Tour", ["activity"]],

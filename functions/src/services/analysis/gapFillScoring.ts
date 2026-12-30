@@ -26,6 +26,8 @@ export type GapFillCandidateResult = {
   placeId: string;
   name: string;
   category: string;
+  /** Everything it counts as, main kind first. */
+  kinds: string[];
   lat: number;
   lng: number;
   rating: number | null;
@@ -113,7 +115,7 @@ export async function scoreGapFill(input: GapFillInput, deps: { places: PlacesPr
       (missedMeal ? 8 : 0) - (repeats ? 10 : 0);
 
     return {
-      placeId: c.placeId, name: c.name, category: main, lat: c.lat, lng: c.lng,
+      placeId: c.placeId, name: c.name, category: main, kinds: c.categories, lat: c.lat, lng: c.lng,
       rating: c.rating ?? null, reviewCount: c.reviewCount ?? null, costPerPerson: c.estimatedCostPerPerson ?? null,
       detourMinutes: Math.round(detour), toMinutes: Math.round(to.minutes), fromMinutes: Math.round(from.minutes),
       walkMinutes: Math.round(Math.max(to.walk, from.walk)), visitMinutes,

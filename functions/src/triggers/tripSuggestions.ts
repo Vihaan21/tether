@@ -190,6 +190,7 @@ export const onSuggestionAddedToPlan = onDocumentUpdated(
       placeId: String(after.placeId ?? suggestionId),
       name: String(after.name ?? "Suggested stop"),
       category: stopCategory,
+      kinds: (after.categories as string[] | undefined) ?? [category],
       lat: Number(after.lat),
       lng: Number(after.lng),
       day,

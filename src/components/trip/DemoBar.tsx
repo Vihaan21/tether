@@ -1,16 +1,18 @@
 import { announce } from "../../lib/notify";
 import { Check, ExternalLink, RotateCcw } from "lucide-react";
 import { DEMO_MEMBER_NAMES } from "../../data/mockTripData";
+import { clearPlan } from "../../lib/sandbox/engine";
 import { resetSandbox, setSandboxUid } from "../../lib/sandbox/store";
-import type { TripConflict, TripMessage, TripPoll, TripRecommendation } from "../../types/trip";
+import type { TripConflict, TripMessage, TripPoll, TripRecommendation, TripStop } from "../../types/trip";
 
-/** Says plainly what is simulated, and gives a visitor four things to try. */
+/** Says plainly what is simulated, and gives a visitor five things to try. */
 export function DemoBar({
   uid,
   messages,
   polls,
   conflicts,
   recommendations,
+  stops,
   onShowStop,
   onView,
 }: {
@@ -19,23 +21,34 @@ export function DemoBar({
   polls: TripPoll[];
   conflicts: TripConflict[];
   recommendations: TripRecommendation[];
+  stops: TripStop[];
   onShowStop: (stopId: string) => void;
-  onView: (view: "chat" | "decisions") => void;
+  onView: (view: "chat" | "plan" | "decisions") => void;
 }) {
   const broken = conflicts.find((c) => !c.resolved);
   const gap = recommendations.find((r) => r.status === "active");
   const others = Object.entries(DEMO_MEMBER_NAMES).filter(([id]) => id !== uid);
-  const steps: Array<[string, boolean, () => void]> = [
-    ["Fix the connection", !broken, () => onShowStop(broken?.affectedStopIds[1] ?? "stop-dinner-dumbo")],
-    ["Vote on the ride", polls.some((p) => p.status !== "open"), () => onView("decisions")],
-    ["Fill the gap", recommendations.some((r) => r.status === "accepted"), () => (gap ? onShowStop(gap.relatedStopIds[1]) : onView("decisions"))],
+  // A step only shows while there's something to do it on: a fresh plan has no broken connection.
+  const steps: Array<[string, boolean, () => void, boolean?]> = [
+    ["Fix the connection", !broken, () => onShowStop(broken?.affectedStopIds[1] ?? "stop-dinner-dumbo"), conflicts.length > 0],
+    ["Vote on the ride", polls.some((p) => p.status !== "open"), () => onView("decisions"), polls.length > 0],
+    ["Fill the gap", recommendations.some((r) => r.status === "accepted"), () => (gap ? onShowStop(gap.relatedStopIds[1]) : onView("decisions")), recommendations.length > 0],
     ["Say what you want", messages.some((m) => m.source === "user" && m.id.startsWith("msg-m")), () => onView("chat")],
+    [
+      "Draft a new plan",
+      stops.some((s) => s.draftId),
+      () => {
+        if (stops.length > 0) announce("Plan cleared. Now let Tether draft one", { label: "Undo", run: clearPlan() });
+        onView("plan");
+        requestAnimationFrame(() => document.getElementById("draft")?.scrollIntoView({ block: "center" }));
+      },
+    ],
   ];
 
   return (
     <section aria-label="Demo controls" className="no-print flex shrink-0 flex-col justify-between gap-x-6 gap-y-2 border-b border-border bg-surface px-4 py-2 text-sm xl:flex-row xl:items-center">
       <ol className="relative flex gap-x-4 overflow-x-auto" aria-label="Things to try">
-        {steps.map(([label, done, go]) => (
+        {steps.filter(([, , , shown]) => shown !== false).map(([label, done, go]) => (
           <li key={label} className="shrink-0">
             <button
               type="button"

@@ -203,6 +203,7 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
       placeId: best.placeId,
       name: best.name,
       category: best.category,
+        kinds: best.kinds,
       lat: best.lat,
       lng: best.lng,
       costPerPerson: best.costPerPerson,
@@ -218,6 +219,7 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
         placeId: a.placeId,
         name: a.name,
         category: a.category,
+        kinds: a.kinds,
         lat: a.lat,
         lng: a.lng,
         toMinutes: a.toMinutes,
@@ -332,6 +334,7 @@ async function runSunsetSuggestionForPair(ctx: PlanContext, prev: TripStop, dinn
       placeId: best.placeId,
       name: best.name,
       category: best.category,
+      kinds: ["scenic"],
       lat: best.lat,
       lng: best.lng,
       costPerPerson: best.costPerPerson,
@@ -474,6 +477,10 @@ export const checkNeighborConflicts = onDocumentWritten(
     if (!beforeExists && !afterExists) return;
     if (beforeExists && afterExists && onlyTransportChanged(beforeSnap!.data()!, afterSnap!.data()!)) return;
 
+    // A draft adds or removes a dozen stops in one write. Its first stop checks the whole plan for all of them.
+    const draftId = beforeExists !== afterExists ? ((afterSnap?.data() ?? beforeSnap?.data())?.draftId as string | undefined) : undefined;
+    if (draftId && stopId !== `draft-${draftId}-0`) return;
+
     await sleep(700);
     const freshSnap = await db().collection(`trips/${tripId}/stops`).doc(stopId).get();
     const superseded = freshSnap.exists !== afterExists || (afterExists && toJsDate(freshSnap.data()?.updatedAt)?.getTime() !== toJsDate(afterSnap!.data()?.updatedAt)?.getTime());
@@ -499,7 +506,7 @@ export const checkNeighborConflicts = onDocumentWritten(
         const arrivals = new Set(getAdjacentPairs(allStops).map(([, next]) => next.id));
         const affectedDays = new Set([beforeStop?.day, afterSnap?.data()?.day, allStops.find((s) => s.id === stopId)?.day]);
         for (const stop of allStops) {
-          if (affectedDays.has(stop.day) && !arrivals.has(stop.id) && stop.transportFromPrevious !== null) {
+          if ((draftId || affectedDays.has(stop.day)) && !arrivals.has(stop.id) && stop.transportFromPrevious !== null) {
             tx.update(db().collection(`trips/${tripId}/stops`).doc(stop.id), { transportFromPrevious: null });
             stop.transportFromPrevious = null;
           }
@@ -507,7 +514,9 @@ export const checkNeighborConflicts = onDocumentWritten(
         return { allStops, everyStop };
       });
       // Coalesce new-position checks, but retain bridges left on earlier days.
-      const pairs = getAffectedPairs(allStops, beforeStop, stopId).filter(([a, b]) => !superseded || (a.id !== stopId && b.id !== stopId));
+      const pairs = draftId
+        ? getAdjacentPairs(allStops)
+        : getAffectedPairs(allStops, beforeStop, stopId).filter(([a, b]) => !superseded || (a.id !== stopId && b.id !== stopId));
       const ctx = planContext(tripId, trip, everyStop, await loadPreferences(tripId));
       await checkPairs(ctx, pairs);
 
@@ -519,7 +528,7 @@ export const checkNeighborConflicts = onDocumentWritten(
       // else is nearby"), not just around the original destination
       // center. Update-only writes (drag reschedule) don't re-trigger
       // this — the stop's location didn't change.
-      if (!beforeExists && afterExists) {
+      if (!beforeExists && afterExists && !draftId) {
         const newStop = freshSnap.data();
         if (newStop?.lat != null && newStop?.lng != null) {
           await populateSuggestionsNearCenter({

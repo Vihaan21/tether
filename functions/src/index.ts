@@ -28,6 +28,9 @@ export { createDecisionPoll, resolvePollOnVote } from "./triggers/createDecision
 export { joinTrip } from "./triggers/joinTrip";
 export { createTrip } from "./triggers/createTrip";
 
+// Drafts the empty days from confirmed preferences, on request only.
+export { draftTrip } from "./triggers/draftTrip";
+
 // Nearby-suggestions pipeline: populate a browsable "things to do near the
 // destination" list once the trip's location is known, and materialize a
 // real stop once a member drags one into a day.

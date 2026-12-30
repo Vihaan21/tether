@@ -6,6 +6,8 @@ import { useTripPollVotes } from "../../hooks/useTripPollVotes";
 import { acceptRecommendation, dismissRecommendation, restoreRecommendation, votePoll } from "../../lib/actions";
 import { formatCurrency, formatDuration } from "../../lib/format";
 import { announce, attempt, attemptWithUndo } from "../../lib/notify";
+import { inWords } from "../../lib/plan";
+import { unmetWishes } from "../../../functions/src/services/analysis/draftPlan";
 import type {
   PreferenceCategory,
   TripConflict,
@@ -77,7 +79,7 @@ export function DecisionsPanel(props: Props) {
           </p>
         )}
 
-        <Heard tripId={tripId} uid={uid} preferences={preferences} />
+        <Heard tripId={tripId} uid={uid} preferences={preferences} stops={stops} />
       </div>
     </section>
   );
@@ -230,7 +232,8 @@ const GROUPS: Array<[PreferenceCategory, string]> = [
   ["pace", "Pace"],
 ];
 
-function Heard({ tripId, uid, preferences }: { tripId: string; uid: string; preferences: TripPreference[] }) {
+function Heard({ tripId, uid, preferences, stops }: { tripId: string; uid: string; preferences: TripPreference[]; stops: TripStop[] }) {
+  const missing = stops.length > 0 ? unmetWishes(stops, preferences) : [];
   // Two people can ask for the same thing. List it once, confirmed version first.
   const visible = preferences
     .filter((p) => p.status !== "dismissed")
@@ -255,6 +258,9 @@ function Heard({ tripId, uid, preferences }: { tripId: string; uid: string; pref
                       <HeardChip key={p.id} preference={p} tripId={tripId} uid={uid} />
                     ))}
                   </ul>
+                  {category === "interest" && missing.length > 0 && (
+                    <p className="mt-1.5 text-sm text-warning">Not in the plan yet: {inWords(missing.map((p) => p.label.toLowerCase()))}.</p>
+                  )}
                 </dd>
               </div>
             );

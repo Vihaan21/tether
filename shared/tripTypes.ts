@@ -169,6 +169,10 @@ export type TripStop = {
   placeId: string;
   name: string;
   category: StopCategory;
+  /** What kind of place it is, main one first ("museum", "outdoor"). Missing on older stops. */
+  kinds?: string[];
+  /** Set on stops that came from a drafted plan, so the whole draft can be undone. */
+  draftId?: string | null;
   lat: number;
   lng: number;
   day: number;

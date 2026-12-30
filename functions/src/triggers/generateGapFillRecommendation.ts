@@ -130,6 +130,7 @@ export const onRecommendationAccepted = onDocumentUpdated(
       placeId: String(rec.placeId ?? recommendationId),
       name: String(rec.name ?? "Recommended stop"),
       category: mapToStopCategory([category]),
+      kinds: (rec.kinds as string[] | undefined) ?? [category],
       lat: rec.lat != null ? Number(rec.lat) : prev.lat,
       lng: rec.lng != null ? Number(rec.lng) : prev.lng,
       day: prev.day,

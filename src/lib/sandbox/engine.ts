@@ -4,7 +4,8 @@
  * (extraction rules, travel model, conflict classification, gap scoring,
  * poll resolution, budget); this file only applies them to local state.
  */
-import { tripDayCount } from "../plan";
+import { atTime, emptyDays, tripDayCount } from "../plan";
+import { draftPlans, type Draft } from "../../../functions/src/services/analysis/draftPlan";
 import { classifyConflict } from "../../../functions/src/services/analysis/conflictAnalysis";
 import { pickAlternatives, scoreGapFill } from "../../../functions/src/services/analysis/gapFillScoring";
 import {
@@ -45,6 +46,7 @@ import {
 import {
   conflictMessage,
   conflictResolvedMessage,
+  draftedMessage,
   freeTime,
   gapFillMessage,
   pollCreatedMessage,
@@ -64,11 +66,12 @@ import type {
   TripSettings,
   TripStop,
 } from "../../types/trip";
-import { getSandboxUid, getState, mutate, onCreate, type SandboxState } from "./store";
+import { checkpoint, getSandboxUid, getState, mutate, onCreate, type SandboxState } from "./store";
 
 const BUFFER_MINUTES = 10;
 
 type OfferedPlace = {
+  kinds?: string[];
   placeId: string;
   name: string;
   category: string;
@@ -543,7 +546,7 @@ export function updateStopSchedule(
 
 function addStop(
   s: SandboxState,
-  input: Pick<TripStop, "id" | "placeId" | "name" | "category" | "lat" | "lng" | "day" | "startTime" | "endTime"> & {
+  input: Pick<TripStop, "id" | "placeId" | "name" | "category" | "kinds" | "draftId" | "lat" | "lng" | "day" | "startTime" | "endTime"> & {
     cost: number | null;
     rating: number | null;
     reviewCount: number | null;
@@ -584,6 +587,83 @@ export function setStopStatus(stopId: string, status: TripStop["status"]): void 
   void replan();
 }
 
+/** Plans for the days nobody has touched, best first. Nothing changes until one is applied. */
+export async function proposeDrafts(): Promise<Draft[]> {
+  const s = getState();
+  const candidates = await mockPlacesProvider.searchCandidates({
+    center: { lat: s.trip.destinationLat ?? 40.7128, lng: s.trip.destinationLng ?? -74.006 },
+    categories: [],
+    radiusMeters: 7000,
+    hardConstraints: [],
+  });
+  await wait(30); // let the button show it's working before the search runs
+  return draftPlans({
+    days: emptyDays(s.trip, s.stops),
+    at: (day, minute) => new Date(atTime(s.trip, day, "00:00").setHours(0, minute)),
+    candidates,
+    preferences: s.preferences,
+    budget: dailyBudget(s.trip.settings, s.preferences),
+    pace: s.trip.settings.pace,
+    planned: s.stops.filter((x) => x.status !== "rejected"),
+    excludePlaceIds: s.stops.filter((x) => x.status === "rejected").map((x) => x.placeId),
+  });
+}
+
+export function applyDraft(draft: Draft, uid: string): string {
+  const draftId = newId("draft");
+  mutate((s) => {
+    const open = emptyDays(s.trip, s.stops);
+    draft.stops.filter((x) => open.includes(x.day)).forEach((x, i) =>
+      addStop(s, {
+        id: `${draftId}-${i}`,
+        draftId,
+        placeId: x.placeId,
+        name: x.name,
+        category: x.category,
+        kinds: x.kinds,
+        lat: x.lat,
+        lng: x.lng,
+        day: x.day,
+        startTime: x.startTime,
+        endTime: x.endTime,
+        cost: x.estimatedCostPerPerson,
+        rating: x.rating,
+        reviewCount: x.reviewCount,
+        score: x.score,
+        reasons: x.reasons,
+        createdBy: uid,
+      }),
+    );
+    const taken = new Set(draft.stops.map((x) => x.placeId));
+    s.suggestions = s.suggestions.filter((x) => !taken.has(x.placeId));
+    say(s, `drafted-${draftId}`, draftedMessage({ days: new Set(draft.stops.map((x) => x.day)).size, stops: draft.stops.length, costPerPerson: draft.costPerPerson, missing: draft.missing }));
+    checkPlan(s, false);
+  });
+  void replan();
+  return draftId;
+}
+
+export function undoDraft(draftId: string): void {
+  mutate((s) => {
+    s.stops = s.stops.filter((x) => x.draftId !== draftId);
+    s.messages = s.messages.filter((m) => m.id !== `drafted-${draftId}`);
+    checkPlan(s, false);
+  });
+  void rankNearby();
+}
+
+/** Empties the plan but keeps the chat and what people asked for. Returns a way back. */
+export function clearPlan(): () => void {
+  const undo = checkpoint();
+  mutate((s) => {
+    Object.assign(s, { stops: [], conflicts: [], recommendations: [], polls: [], pollVotes: {}, suggestions: [] });
+    say(s, newId("cleared"), "The plan is empty again. I kept everything you asked for, so I can draft a new one from it.");
+    refreshAnalysis(s);
+  });
+  void rankNearby();
+  return undo;
+}
+
 export function restoreRecommendation(id: string): void {
   mutate((s) => {
     const rec = s.recommendations.find((r) => r.id === id);
@@ -616,6 +696,7 @@ export function decideRecommendation(id: string, status: "accepted" | "dismissed
       placeId: place.placeId,
       name: place.name,
       category: mapToStopCategory([place.category]),
+      kinds: place.kinds ?? [place.category],
       lat: place.lat,
       lng: place.lng,
       day: prev.day,
@@ -647,6 +728,7 @@ export function addSuggestion(id: string, day: number, uid: string, startTime: D
       placeId: item.placeId,
       name: item.name,
       category,
+      kinds: item.categories ?? [item.category],
       lat: item.lat,
       lng: item.lng,
       day,
