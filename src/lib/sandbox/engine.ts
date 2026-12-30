@@ -6,6 +6,7 @@
  */
 import { atTime, emptyDays, tripDayCount } from "../plan";
 import { draftPlans, type Draft } from "../../../functions/src/services/analysis/draftPlan";
+import { bestSaving, currentFields, swapFields, swapOptions, type SwapInput, type SwapOption } from "../../../functions/src/services/analysis/swapStop";
 import { classifyConflict } from "../../../functions/src/services/analysis/conflictAnalysis";
 import { pickAlternatives, scoreGapFill } from "../../../functions/src/services/analysis/gapFillScoring";
 import {
@@ -583,6 +584,44 @@ export function setStopStatus(stopId: string, status: TripStop["status"]): void 
   mutate((s) => {
     const stop = s.stops.find((x) => x.id === stopId);
     if (stop) Object.assign(stop, { status, updatedAt: new Date() });
+  });
+  void replan();
+}
+
+async function swapInput(): Promise<SwapInput> {
+  const s = getState();
+  const candidates = await mockPlacesProvider.searchCandidates({
+    center: { lat: s.trip.destinationLat ?? 40.7128, lng: s.trip.destinationLng ?? -74.006 },
+    categories: [],
+    radiusMeters: 9000,
+    hardConstraints: [],
+  });
+  return { stops: s.stops, candidates, preferences: s.preferences, budget: dailyBudget(s.trip.settings, s.preferences) };
+}
+
+export async function findSwaps(stopId: string): Promise<SwapOption[]> {
+  const input = await swapInput();
+  const stop = input.stops.find((x) => x.id === stopId);
+  return stop ? swapOptions(stop, input) : [];
+}
+
+export async function findSaving(over: number): Promise<{ stopId: string; option: SwapOption } | null> {
+  const found = bestSaving(await swapInput(), over);
+  return found && { stopId: found.stop.id, option: found.option };
+}
+
+/** Pass null to go back to what was there before. */
+export function swapStop(stopId: string, option: SwapOption | null): void {
+  mutate((s) => {
+    const stop = s.stops.find((x) => x.id === stopId);
+    const fields = option ? swapFields(option) : stop?.swappedFrom;
+    if (!stop || !fields) return;
+    const next = getAdjacentPairs(s.stops).find(([a]) => a.id === stopId)?.[1];
+    const after = s.stops.find((x) => x.id === next?.id);
+    if (after?.transportFromPrevious?.mode === "transit") after.transportFromPrevious = null;
+    Object.assign(stop, fields, { swappedFrom: option ? currentFields(stop) : null, swappedAt: option ? new Date() : null, transportFromPrevious: null, updatedAt: new Date() });
+    s.suggestions = s.suggestions.filter((x) => x.placeId !== stop.placeId);
+    checkPlan(s, true);
   });
   void replan();
 }

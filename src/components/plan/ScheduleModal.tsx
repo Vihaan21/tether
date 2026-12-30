@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Repeat2, Trash2 } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import { dayDate, formatDuration, formatShortDate, formatWeekday } from "../../lib/format";
@@ -19,6 +19,7 @@ export function ScheduleModal({
   initialMinutes,
   place,
   onRemove,
+  onSwap,
   onCancel,
   onSave,
 }: {
@@ -33,6 +34,7 @@ export function ScheduleModal({
   /** A place being added, so the dialog can say when it's probably shut. */
   place?: TripSuggestion;
   onRemove?: () => void;
+  onSwap?: () => void;
   onCancel: () => void;
   onSave: (day: number, time: string, minutes: number) => void;
 }) {
@@ -86,6 +88,11 @@ export function ScheduleModal({
             ? "Places like this are usually closed then. Try another time, or check before you go."
             : "Tether checks the travel time on both sides once you save."}
         </p>
+        {onSwap && (
+          <button type="button" onClick={onSwap} className="-ml-2 mt-2 inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-[15px] font-semibold text-primary hover:bg-surface-hover">
+            <Repeat2 size={16} aria-hidden="true" /> Find something else for this time
+          </button>
+        )}
         <div className="mt-5 flex items-center justify-end gap-2">
           {onRemove && (
             <Button variant="ghost" className="-ml-3 mr-auto" onClick={onRemove}>

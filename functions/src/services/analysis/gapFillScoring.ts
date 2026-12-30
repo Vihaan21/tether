@@ -55,6 +55,8 @@ export type GapFillInput = {
   /** What is left of the day's budget per person, not the whole day's. */
   budgetPerPerson: number | null;
   excludePlaceIds?: string[];
+  /** The trip's destination. */
+  anchor?: Point | null;
   /** When meals already in that day's plan start. */
   dayMeals?: Date[];
   timeZone?: string;
@@ -74,6 +76,7 @@ export async function scoreGapFill(input: GapFillInput, deps: { places: PlacesPr
 
   const found = await deps.places.searchCandidates({
     center: { lat: (prev.lat + next.lat) / 2, lng: (prev.lng + next.lng) / 2 },
+    anchor: input.anchor,
     categories: [], // scoring handles fit, so don't narrow the search
     radiusMeters: 4000,
     requestedTime: prev.endTime,

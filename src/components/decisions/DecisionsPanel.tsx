@@ -8,8 +8,10 @@ import { formatCurrency, formatDuration } from "../../lib/format";
 import { announce, attempt, attemptWithUndo } from "../../lib/notify";
 import { inWords } from "../../lib/plan";
 import { unmetWishes } from "../../../functions/src/services/analysis/draftPlan";
+import { BudgetHelp } from "./BudgetHelp";
 import type {
   PreferenceCategory,
+  TripAnalysis,
   TripConflict,
   TripPoll,
   TripPreference,
@@ -29,6 +31,7 @@ type Props = {
   preferences: TripPreference[];
   onShowStop: (stopId: string) => void;
   onEditWishes: () => void;
+  analysis: TripAnalysis | null;
 };
 
 export function DecisionsPanel(props: Props) {
@@ -38,7 +41,9 @@ export function DecisionsPanel(props: Props) {
   // One suggestion at a time (SPEC 3.1). The next appears once this one is decided.
   const suggestion = recommendations.find((r) => r.status === "active");
   const waiting = conflicts.filter((c) => !c.resolved);
-  const count = open.length + waiting.length + (suggestion ? 1 : 0);
+  const budget = props.analysis?.budget;
+  const over = budget?.status === "over" && budget.targetPerPerson ? budget.estimatedPerPerson - budget.targetPerPerson : 0;
+  const count = open.length + waiting.length + (suggestion ? 1 : 0) + (over > 0 ? 1 : 0);
 
   return (
     <section aria-label="Decisions" className="flex h-full min-h-0 flex-col">
@@ -70,6 +75,8 @@ export function DecisionsPanel(props: Props) {
             <ArrowRight size={16} className="shrink-0 text-danger" aria-hidden="true" />
           </button>
         ))}
+
+        {over > 0 && <BudgetHelp key={Math.round(over)} tripId={tripId} over={over} stops={stops} />}
 
         {open.map((poll) => (
           <Poll key={poll.id} {...props} poll={poll} />

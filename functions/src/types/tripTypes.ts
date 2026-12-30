@@ -173,6 +173,9 @@ export type TripStop = {
   kinds?: string[];
   /** Set on stops that came from a drafted plan, so the whole draft can be undone. */
   draftId?: string | null;
+  /** What a swap replaced, so it can be put back. */
+  swappedFrom?: Partial<TripStop> | null;
+  swappedAt?: Date | null;
   lat: number;
   lng: number;
   day: number;

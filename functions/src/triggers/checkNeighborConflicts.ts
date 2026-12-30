@@ -162,6 +162,8 @@ type PlanContext = {
   tripId: string;
   planVersion: number;
   timeZone: string;
+  /** The trip's destination. */
+  anchor: { lat: number; lng: number } | null;
   pace?: "relaxed" | "balanced" | "packed";
   stops: TripStop[];
   /** Places people took out of the plan. Suggesting them again would be annoying. */
@@ -184,6 +186,7 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
     confirmedPreferences: ctx.preferences,
     budgetPerPerson: budgetLeftOnDay(ctx.budget, ctx.stops, prev.day),
     excludePlaceIds: [...ctx.stops.map((s) => s.placeId), ...ctx.removedPlaceIds],
+    anchor: ctx.anchor,
     dayMeals: mealTimes(ctx.stops, prev.day),
     timeZone: ctx.timeZone,
   });
@@ -317,6 +320,7 @@ async function runSunsetSuggestionForPair(ctx: PlanContext, prev: TripStop, dinn
     dinner: { lat: dinner.lat, lng: dinner.lng, startTime: dinner.startTime },
     spareMinutes,
     excludePlaceIds: [...ctx.stops.map((s) => s.placeId), ...ctx.removedPlaceIds],
+    anchor: ctx.anchor,
     confirmedPreferences: ctx.preferences,
     budgetPerPerson: budgetLeftOnDay(ctx.budget, ctx.stops, prev.day),
   });
@@ -415,6 +419,7 @@ function planContext(tripId: string, trip: FirebaseFirestore.DocumentData, every
     removedPlaceIds: everyStop.filter((s) => s.status === "rejected").map((s) => s.placeId),
     planVersion: trip.activePlanVersion ?? 1,
     timeZone: trip.timeZone ?? DEFAULT_TIME_ZONE,
+    anchor: trip.destinationLat != null && trip.destinationLng != null ? { lat: Number(trip.destinationLat), lng: Number(trip.destinationLng) } : null,
     pace: trip.settings?.pace,
     budget: dailyBudget(trip.settings, preferences),
   };

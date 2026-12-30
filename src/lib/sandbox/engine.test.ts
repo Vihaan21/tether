@@ -252,3 +252,26 @@ describe("drafting in the demo", () => {
     expect(await propose()).toEqual([]);
   });
 });
+
+describe("swapping in the demo", () => {
+  it("fixes the broken dinner with somewhere closer, and undo restores it", async () => {
+    const before = { ...stop("stop-dinner-dumbo") };
+    const options = await engine.findSwaps(before.id);
+    expect(options.length).toBeGreaterThan(0);
+    engine.swapStop(before.id, options[0]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(stop(before.id)).toMatchObject({ name: options[0].name, startTime: before.startTime, category: "meal" });
+    engine.swapStop(before.id, null);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(stop(before.id)).toMatchObject({ name: before.name, placeId: before.placeId, estimatedCostPerPerson: before.estimatedCostPerPerson });
+    expect(getState().conflicts.filter((x) => !x.resolved)).toHaveLength(1);
+  });
+
+  it("brings an over-budget weekend down", async () => {
+    const cost = getState().analysis.budget.estimatedPerPerson;
+    const saving = (await engine.findSaving(40))!;
+    engine.swapStop(saving.stopId, saving.option);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(getState().analysis.budget.estimatedPerPerson).toBeCloseTo(cost - saving.option.saves, 0);
+  });
+});

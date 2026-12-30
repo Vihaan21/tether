@@ -25,6 +25,7 @@ import { useTripRecommendations } from "../hooks/useTripRecommendations";
 import { useTripStops } from "../hooks/useTripStops";
 import { useTripSuggestions } from "../hooks/useTripSuggestions";
 import { ensureTripSuggestions, joinTrip } from "../lib/actions";
+import { livePolls } from "../lib/plan";
 import { useAuth } from "../lib/auth";
 import { useSandboxUid } from "../lib/sandbox/hooks";
 import { isSandboxTrip } from "../lib/sandbox/store";
@@ -66,11 +67,11 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
   const openId = storedTrip ? tripId : undefined;
   const { data: messages, loading: messagesLoading } = useTripMessages(openId);
   const { data: preferences } = useTripPreferences(openId);
-  const { data: polls } = useTripPolls(openId);
+  const { data: storedPolls } = useTripPolls(openId);
   const { data: storedStops, loading: stopsLoading } = useTripStops(openId);
   const { data: conflicts } = useTripConflicts(openId);
   const { data: recommendations } = useTripRecommendations(openId);
-  const { data: suggestions } = useTripSuggestions(openId);
+  const { data: storedSuggestions } = useTripSuggestions(openId);
   const { analysis } = useTripAnalysis(openId);
   const { onlineUids } = useTripPresence(openId);
   const trip = useMemo(
@@ -93,6 +94,9 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
     [storedStops, timeZone],
   );
   const stops = useMemo(() => everyStop.filter((s) => s.status !== "rejected"), [everyStop]);
+  const polls = useMemo(() => livePolls(storedPolls, stops), [storedPolls, stops]);
+  // Places already in the plan, or taken out of it, have their own controls.
+  const suggestions = useMemo(() => storedSuggestions.filter((p) => !everyStop.some((s) => s.placeId === p.placeId)), [storedSuggestions, everyStop]);
   const removedStops = useMemo(() => everyStop.filter((s) => s.status === "rejected"), [everyStop]);
   const profiles = useMemberProfiles(trip?.members ?? []);
   const isMember = trip !== null;
@@ -114,7 +118,8 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
   const waiting =
     polls.filter((p) => p.status === "open").length +
     conflicts.filter((c) => !c.resolved).length +
-    (recommendations.some((r) => r.status === "active") ? 1 : 0);
+    (recommendations.some((r) => r.status === "active") ? 1 : 0) +
+    (analysis?.budget.status === "over" ? 1 : 0);
 
   function showStop(id: string) {
     setView("plan");
@@ -227,6 +232,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
             preferences={preferences}
             onShowStop={showStop}
             onEditWishes={() => setEditingWishes(true)}
+            analysis={analysis}
           />
         </div>
       </div>

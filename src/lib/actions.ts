@@ -28,6 +28,7 @@ import {
 } from "./firestore";
 import { normalizeTripId } from "./tripId";
 import { fromWallClock, toWallClock } from "./wallClock";
+import type { SwapOption } from "../../functions/src/services/analysis/swapStop";
 import type { Draft } from "../../functions/src/services/analysis/draftPlan";
 import type { PreferenceCategory, TripMessage, TripPreference, TripSettings, TripStop } from "../types/trip";
 
@@ -248,6 +249,36 @@ export async function createTrip(input: {
   } catch (err) {
     throw callableError(err, "Couldn't create the trip. Try again.");
   }
+}
+
+async function callSwap<T>(input: Record<string, unknown>): Promise<T> {
+  try {
+    return (await httpsCallable<Record<string, unknown>, T>(functions, "swapStop")(input)).data;
+  } catch (err) {
+    throw callableError(err, "Couldn't look for a swap. Try again.");
+  }
+}
+
+/** Places that fit this stop's time without moving anything else. */
+export async function findSwaps(tripId: string, stopId: string): Promise<SwapOption[]> {
+  if (isSandboxTrip(tripId)) return demo.findSwaps(stopId);
+  return (await callSwap<{ options: SwapOption[] }>({ tripId, action: "options", stopId })).options;
+}
+
+/** The swap that best gets an over-budget plan back under. */
+export async function findSaving(tripId: string, over: number): Promise<{ stopId: string; option: SwapOption } | null> {
+  if (isSandboxTrip(tripId)) return demo.findSaving(over);
+  return (await callSwap<{ saving: { stopId: string; option: SwapOption } | null }>({ tripId, action: "saving", over })).saving;
+}
+
+export async function swapStop(tripId: string, stopId: string, option: SwapOption): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.swapStop(stopId, option);
+  await callSwap({ tripId, action: "apply", stopId, placeId: option.placeId });
+}
+
+export async function undoSwap(tripId: string, stopId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.swapStop(stopId, null);
+  await callSwap({ tripId, action: "undo", stopId });
 }
 
 export type DraftOffer = { draftId: string; drafts: Draft[] };

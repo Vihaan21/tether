@@ -131,7 +131,7 @@ export function sunsetSuggestionMessage(input: {
   return pick(
     [
       `Sunset lands about ${minutesBeforeDinner} minutes before ${dinnerName}. ${placeName} is right on the way and worth a quick look on the way over.`,
-      `You'll catch sunset roughly ${minutesBeforeDinner} minutes before ${dinnerName}, ${placeName} is a short, scenic detour if you want to see it.`,
+      `You'll catch sunset roughly ${minutesBeforeDinner} minutes before ${dinnerName}. ${placeName} is a short, scenic detour if you want to see it.`,
     ],
     idempotencyKey,
   );

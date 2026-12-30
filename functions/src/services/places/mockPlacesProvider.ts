@@ -24,6 +24,9 @@ const CANDIDATES: PlaceCandidate[] = (
     ["place-superiority-burger", "Superiority Burger", ["food"], 40.7267, -73.9836, 4.5, 2100, 2, 20],
     ["place-morgan-library", "The Morgan Library", ["museum", "activity"], 40.7492, -73.9814, 4.7, 5200, 2, 25],
     ["place-village-vanguard", "Village Vanguard", ["nightlife", "activity"], 40.7361, -74.0018, 4.7, 3100, 3, 40],
+    ["place-cookshop", "Cookshop", ["food"], 40.7454, -74.0054, 4.4, 2600, 2, 32],
+    ["place-bubbys", "Bubby's High Line", ["food"], 40.7397, -74.0078, 4.3, 2900, 2, 28],
+    ["place-chelsea-galleries", "Chelsea Gallery District", ["museum", "activity"], 40.7489, -74.0054, 4.5, 900, 0, 0],
     // Already in the sample weekend, so these only come up once its plan is cleared.
     ["place-chelsea-market", "Chelsea Market", ["food", "market", "shopping"], 40.7424, -74.0061, 4.6, 18700, 2, 18],
     ["place-highline", "The High Line", ["outdoor", "activity", "scenic"], 40.7465, -74.0053, 4.7, 28000, 0, 0],
@@ -84,6 +87,8 @@ const SYNTHETIC_PLACES: Array<[string, string[]]> = [
   ["Late Night Jazz Room", ["nightlife"]],
 ];
 
+const OUT_OF_TOWN_METERS = 10000;
+
 function hashSeed(input: string): number {
   let hash = 0;
   for (let i = 0; i < input.length; i++) hash = input.charCodeAt(i) + ((hash << 5) - hash);
@@ -107,7 +112,6 @@ function offsetCenter(
 function syntheticCandidatesNear(
   center: { lat: number; lng: number },
   categories: string[],
-  radiusMeters: number,
 ): PlaceCandidate[] {
   const at = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
   return SYNTHETIC_PLACES
@@ -119,7 +123,7 @@ function syntheticCandidatesNear(
         placeId: `mock-${hashSeed(name)}-${at.replace(",", "-")}`,
         name,
         categories: kinds,
-        ...offsetCenter(center, seed, Math.min(radiusMeters * 0.8, 2500)),
+        ...offsetCenter(center, seed, 2400),
         rating: Math.round((4 + ((seed % 10) / 10) * 0.9) * 10) / 10,
         reviewCount: 200 + (seed % 5000),
         priceLevel: free ? 0 : 1 + (seed % 3),
@@ -159,8 +163,11 @@ export class MockPlacesProvider implements PlacesProvider {
 
     // Any other destination: synthesize plausible nearby candidates so the
     // suggestions tray is never empty just because a trip isn't in NYC.
-    return syntheticCandidatesNear(request.center, request.categories, request.radiusMeters).filter(
-      passesFilters,
+    const { center, categories, radiusMeters } = request;
+    // A stop on a day trip out of town gets places of its own.
+    const inTown = request.anchor && haversineMeters(request.anchor, center) < OUT_OF_TOWN_METERS;
+    return syntheticCandidatesNear(inTown ? request.anchor! : center, categories).filter(
+      (c) => passesFilters(c) && haversineMeters(center, c) <= Math.max(radiusMeters, 2400),
     );
   }
 

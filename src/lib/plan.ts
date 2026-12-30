@@ -1,7 +1,7 @@
 import { dayDate } from "./format";
 import { likelyOpen } from "../../functions/src/services/analysis/placeFit";
 import { estimateRoute } from "../../functions/src/services/routing/routeModel";
-import type { TransportLeg, Trip, TripStop } from "../types/trip";
+import type { TransportLeg, Trip, TripPoll, TripStop } from "../types/trip";
 
 const MINUTE = 60000;
 
@@ -118,3 +118,15 @@ export const MODE_LABEL: Record<TransportLeg["mode"], string> = {
   ferry: "by ferry",
   other: "travel",
 };
+
+/** Leaves out open votes about a connection the plan no longer has, because a stop was removed, moved or swapped. */
+export function livePolls(polls: TripPoll[], stops: TripStop[]): TripPoll[] {
+  return polls.filter((poll) => {
+    if (poll.status !== "open" || poll.relatedStopIds?.length !== 2) return true;
+    const [from, to] = poll.relatedStopIds.map((id) => stops.find((s) => s.id === id));
+    if (!from || !to || from.day !== to.day) return false;
+    const between = stops.some((s) => s.day === from.day && s.id !== to.id && s.startTime > from.startTime && s.startTime < to.startTime);
+    const replaced = [from, to].some((s) => s.swappedAt && poll.createdAt && s.swappedAt > poll.createdAt);
+    return from.startTime < to.startTime && !between && !replaced;
+  });
+}

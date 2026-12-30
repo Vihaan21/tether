@@ -17,6 +17,7 @@ vi.mock("firebase-admin/firestore", () => ({ FieldValue: { serverTimestamp: () =
 import { checkNeighborConflicts, onPreferenceChanged } from "../src/triggers/checkNeighborConflicts";
 import { extractPreferencesOnMessageWrite } from "../src/triggers/extractPreferencesOnMessageWrite";
 import { draftTrip } from "../src/triggers/draftTrip";
+import { swapStop } from "../src/triggers/swapStop";
 import { onRecommendationAccepted } from "../src/triggers/generateGapFillRecommendation";
 import { ensureTripSuggestions, onSuggestionAddedToPlan } from "../src/triggers/tripSuggestions";
 import { priceTransportPoll, STANDARD_TRANSPORT_POLL } from "../src/services/analysis/transportPoll";
@@ -246,5 +247,47 @@ describe("drafting a real trip", () => {
     await expect(run(draftTrip, { data: { tripId: "t", action: "propose" } })).rejects.toThrow(/unauthenticated/);
     await expect(call({ action: "apply", draftId: "old", style: "best" })).rejects.toThrow(/failed-precondition/);
     await expect(call({ action: "book" })).rejects.toThrow(/invalid-argument/);
+  });
+});
+
+describe("swapping a stop on a real trip", () => {
+  const call = (data: any, uid = "u1") => run(swapStop, { auth: { uid }, data: { tripId: "t", ...data } });
+
+  it("offers, swaps and puts back exactly what was there", async () => {
+    await saveStop("a", stop("a", at(12), at(13), { estimatedCostPerPerson: 60 }));
+    await saveStop("b", stop("b", at(18), at(19, 30), { category: "meal", estimatedCostPerPerson: 80 }));
+    const before = db.data("trips/t/stops/b")!;
+    const { options } = await call({ action: "options", stopId: "b" });
+    expect(options.length).toBeGreaterThan(0);
+    expect(db.data("trips/t/stops/b")!.placeId).toBe("p-b"); // looking changes nothing
+
+    await call({ action: "apply", stopId: "b", placeId: options[0].placeId });
+    const after = db.data("trips/t/stops/b")!;
+    expect(after).toMatchObject({ name: options[0].name, category: "meal", startTime: before.startTime, endTime: before.endTime });
+    await run(checkNeighborConflicts, { params: { tripId: "t", stopId: "b" }, data: { before: doc(before), after: doc(after) } });
+    expect(all("conflicts").filter((c) => !c.resolved)).toEqual([]);
+
+    await call({ action: "undo", stopId: "b" });
+    expect(db.data("trips/t/stops/b")).toMatchObject({ placeId: "p-b", name: "b", estimatedCostPerPerson: 80, lat: before.lat });
+    await expect(call({ action: "undo", stopId: "b" })).rejects.toThrow(/failed-precondition/);
+  });
+
+  it("finds the swap that helps the budget most", async () => {
+    await saveStop("cheap", stop("cheap", at(12), at(13), { estimatedCostPerPerson: 4 }));
+    await saveStop("dear", stop("dear", at(18), at(19, 30), { category: "meal", estimatedCostPerPerson: 140 }));
+    await confirm("budget", 40);
+    const { saving } = await call({ action: "saving", over: 60 });
+    expect(saving.stopId).toBe("dear");
+    expect(saving.option.saves).toBeGreaterThan(40);
+  });
+
+  it("keeps rules, and refuses strangers, made-up places and missing stops", async () => {
+    await confirm("constraint", "vegetarian");
+    await saveStop("b", stop("b", at(18), at(19, 30), { category: "meal" }));
+    await expect(call({ action: "apply", stopId: "b", placeId: "place-katz" })).rejects.toThrow(/failed-precondition/);
+    await expect(call({ action: "apply", stopId: "b", placeId: "nope" })).rejects.toThrow(/failed-precondition/);
+    await expect(call({ action: "options", stopId: "b" }, "stranger")).rejects.toThrow(/permission-denied/);
+    await expect(call({ action: "options", stopId: "zzz" })).rejects.toThrow(/not-found/);
+    await expect(call({ action: "book", stopId: "b" })).rejects.toThrow(/invalid-argument/);
   });
 });

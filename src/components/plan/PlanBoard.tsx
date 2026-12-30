@@ -15,6 +15,7 @@ import {
 import { DraftPlan } from "./DraftPlan";
 import { DayLine } from "./DayLine";
 import { NearbyPlaces } from "./NearbyPlaces";
+import { SwapModal } from "./SwapModal";
 import { ScheduleModal } from "./ScheduleModal";
 import { SkeletonList } from "../ui/Skeleton";
 import { addSuggestionToDay, setStopStatus, updateStopSchedule } from "../../lib/actions";
@@ -60,6 +61,7 @@ export function PlanBoard({
   onShow: (id: string) => void;
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [swapping, setSwapping] = useState<TripStop | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -227,10 +229,23 @@ export function PlanBoard({
           initialMinutes={editing.kind === "stop" ? minutesBetween(editing.stop.startTime, editing.stop.endTime) : undefined}
           place={editing.kind === "suggestion" ? editing.suggestion : undefined}
           onRemove={editing.kind === "stop" ? () => remove(editing.stop) : undefined}
+          onSwap={
+            editing.kind === "stop" && editing.stop.category !== "transport"
+              ? () => {
+                  setSwapping(editing.stop);
+                  setEditing(null);
+                }
+              : undefined
+          }
           onCancel={() => setEditing(null)}
           onSave={save}
         />
       )}
+      {swapping && <SwapModal
+          tripId={trip.id}
+          stop={swapping}
+          late={conflicts.some((c) => !c.resolved && c.affectedStopIds.includes(swapping.id))}
+          onClose={() => setSwapping(null)} />}
     </DndContext>
   );
 }

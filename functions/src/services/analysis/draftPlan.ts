@@ -103,7 +103,7 @@ export function unmetWishes(stops: Array<Pick<TripStop, "category" | "name" | "k
   });
 }
 
-function isCafe(place: PlaceCandidate): boolean {
+export function isCafe(place: PlaceCandidate): boolean {
   return /coffee|caf[eé]|bakery|dessert|ice cream|tea\b/i.test(place.name);
 }
 

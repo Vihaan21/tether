@@ -51,12 +51,15 @@ export async function scoreSunsetCandidates(input: {
   dinner: { lat: number; lng: number; startTime: Date };
   spareMinutes: number;
   excludePlaceIds?: string[];
+  /** The trip's destination. */
+  anchor?: { lat: number; lng: number } | null;
   confirmedPreferences?: TripPreference[];
   budgetPerPerson?: number | null;
 }): Promise<SunsetCandidateResult[]> {
   const prefs = input.confirmedPreferences ?? [];
   const candidates = await getPlacesProvider().searchCandidates({
     center: { lat: input.dinner.lat, lng: input.dinner.lng },
+    anchor: input.anchor,
     categories: ["scenic"],
     radiusMeters: 3000,
     requestedTime: input.prev.endTime,

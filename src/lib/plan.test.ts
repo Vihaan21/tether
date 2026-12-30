@@ -5,12 +5,12 @@ import { estimateRoute } from "../../functions/src/services/routing/routeModel";
 import { buildDemoBundle } from "../../functions/src/seed/fixtures";
 import { buildCalendar } from "./calendar";
 import { formatDateRange, formatDuration, toDateInput } from "./format";
-import { bestSlot, slotFor, stopsOnDay, toHhMm, tripDayCount } from "./plan";
+import { bestSlot, livePolls, slotFor, stopsOnDay, toHhMm, tripDayCount } from "./plan";
 import { itineraryText, mapLink } from "./share";
 import { parseTripCode } from "./tripId";
 import { fromWallClock, toWallClock } from "./wallClock";
 
-const { trip, stops } = buildDemoBundle(new Date("2026-12-29T12:00:00"), "demo");
+const { trip, stops, polls } = buildDemoBundle(new Date("2026-12-29T12:00:00"), "demo");
 
 describe("plan helpers", () => {
   it("counts days inclusively and sorts each day", () => {
@@ -24,6 +24,16 @@ describe("plan helpers", () => {
     const slot = slotFor(trip, stops, 1, first);
     expect(slot.getTime() - first.endTime.getTime()).toBeGreaterThanOrEqual(15 * 60000);
     expect(slot.getMinutes() % 5).toBe(0);
+  });
+
+  it("drops a vote about a ride the plan no longer needs", () => {
+    const change = (id: string, patch: object) => stops.map((s) => (s.id === id ? { ...s, ...patch } : s));
+    expect(livePolls(polls, stops)).toHaveLength(1);
+    expect(livePolls(polls, stops.filter((s) => s.id !== "stop-dinner-dumbo"))).toEqual([]);
+    expect(livePolls(polls, change("stop-dinner-dumbo", { day: 2 }))).toEqual([]);
+    expect(livePolls(polls, change("stop-dinner-dumbo", { swappedAt: new Date(polls[0].createdAt.getTime() + 1) }))).toEqual([]);
+    // Settled votes stay as a record.
+    expect(livePolls([{ ...polls[0], status: "resolved" }], [])).toHaveLength(1);
   });
 
   it("starts an empty day late in the morning", () => {

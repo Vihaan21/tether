@@ -25,6 +25,8 @@ export type PlaceCandidate = {
 export type PlaceSearchRequest = {
   query?: string;
   center: { lat: number; lng: number };
+  /** The trip's destination. Sample places outside New York are laid out around it, so every search sees the same city. */
+  anchor?: { lat: number; lng: number } | null;
   categories: string[];
   radiusMeters: number;
   requestedTime?: Date;
