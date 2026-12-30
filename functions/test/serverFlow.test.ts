@@ -59,6 +59,27 @@ describe("a real trip, start to finish", () => {
     expect(all("preferences").map((p) => [p.category, p.value, p.status])).toEqual([["budget", 150, "suggested"]]);
   });
 
+  it("lets one person change their own budget, but not somebody else's", async () => {
+    const accept = async () => {
+      for (const p of all("preferences").filter((x) => x.status === "suggested")) {
+        const { id, ...before } = p;
+        const after = { ...before, status: "confirmed", confirmedBy: ["u2"], updatedAt: new Date() };
+        db.seed(`trips/t/preferences/${id}`, after);
+        await run(onPreferenceChanged, { params: { tripId: "t", preferenceId: id }, data: { before: doc(before), after: doc(after) } });
+      }
+      return db.data("trips/t/analysis/current")!.budget.targetPerPerson / 2;
+    };
+    await say("m1", "keep it under $60 a day");
+    expect(await accept()).toBe(60);
+    await say("m2", "actually I can do $150 a day");
+    expect(await accept()).toBe(150);
+    // Somebody else's lower limit still counts.
+    const m = { source: "user", text: "$80 a day max for me", senderId: "u2" };
+    db.seed("trips/t/messages/m3", m);
+    await run(extractPreferencesOnMessageWrite, { params: { tripId: "t", messageId: "m3" }, data: { data: () => m } });
+    expect(await accept()).toBe(80);
+  });
+
   it("doesn't read chat when listening is off", async () => {
     db.data("trips/t")!.settings.privacyMode = "manual_only";
     await say("m1", "Vegan only");

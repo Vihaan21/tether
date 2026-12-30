@@ -26,6 +26,7 @@ import { useTripStops } from "../hooks/useTripStops";
 import { useTripSuggestions } from "../hooks/useTripSuggestions";
 import { ensureTripSuggestions, joinTrip } from "../lib/actions";
 import { livePolls } from "../lib/plan";
+import { currentPreferences } from "../../functions/src/services/analysis/placeFit";
 import { useAuth } from "../lib/auth";
 import { useSandboxUid } from "../lib/sandbox/hooks";
 import { isSandboxTrip } from "../lib/sandbox/store";
@@ -66,7 +67,8 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
   // Rules only let members read these, so wait until the trip itself has loaded.
   const openId = storedTrip ? tripId : undefined;
   const { data: messages, loading: messagesLoading } = useTripMessages(openId);
-  const { data: preferences } = useTripPreferences(openId);
+  const { data: everyPreference } = useTripPreferences(openId);
+  const preferences = useMemo(() => currentPreferences(everyPreference), [everyPreference]);
   const { data: storedPolls } = useTripPolls(openId);
   const { data: storedStops, loading: stopsLoading } = useTripStops(openId);
   const { data: conflicts } = useTripConflicts(openId);
@@ -132,7 +134,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
     <div className="flex h-full flex-col">
       <TripTopBar trip={trip} names={names} onlineUids={onlineUids} analysis={analysis} isOnline={isOnline} onEditWishes={() => setEditingWishes(true)} onSignOut={onSignOut} />
       {editingWishes && (
-        <TripOnboardingModal open tripId={tripId} uid={uid} confirmed={preferences} currentPace={trip.settings.pace} onDone={() => setEditingWishes(false)} />
+        <TripOnboardingModal open tripId={tripId} uid={uid} confirmed={everyPreference} currentPace={trip.settings.pace} onDone={() => setEditingWishes(false)} />
       )}
       {isSandboxTrip(tripId) && (
         <DemoBar
@@ -155,7 +157,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
           <ChatPanel
             trip={trip}
             messages={messages}
-            preferences={preferences}
+            preferences={everyPreference}
             loading={messagesLoading}
             active={view === "chat"}
             uid={uid}

@@ -98,6 +98,7 @@ export const extractPreferencesOnMessageWrite = onDocumentCreated(
           confidence: intent.confidence,
           sourceMessageId: messageId,
           proposedBy: "thirdFriend",
+          saidBy: message.senderId ?? null,
           confirmedBy: [],
           status: "suggested",
           createdAt: FieldValue.serverTimestamp() as unknown as Date,

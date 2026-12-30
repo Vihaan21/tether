@@ -86,6 +86,8 @@ export type TripPreference = {
   confidence?: number;
   sourceMessageId?: string | null;
   proposedBy: string | "thirdFriend";
+  /** Whose message Tether heard it in. */
+  saidBy?: string | null;
   confirmedBy: string[];
   status: PreferenceStatus;
   createdAt: Date;

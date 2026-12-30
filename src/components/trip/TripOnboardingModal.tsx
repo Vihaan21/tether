@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
 import { dismissPreference, saveOnboardingPreferences, setTripPace } from "../../lib/actions";
+import { currentPreferences, ownerOf } from "../../../functions/src/services/analysis/placeFit";
 import { formatCurrency } from "../../lib/format";
 import type { PreferenceCategory, TripPreference } from "../../types/trip";
 
@@ -106,9 +107,11 @@ export function TripOnboardingModal({
   const [interests, setInterests] = useState(() => new Set(already("interest").map((p) => String(p.value))));
   const [dietary, setDietary] = useState(() => new Set(already("constraint").map((p) => String(p.value))));
   const [pace, setPace] = useState<Pace | null>(currentPace ?? null);
-  const mine = already("budget").filter((p) => p.proposedBy === uid || p.confirmedBy.includes(uid));
-  const others = already("budget").filter((p) => !mine.includes(p)).map((p) => Number(p.value));
-  const startBudget = mine.length ? String(Math.min(...mine.map((p) => Number(p.value)))) : "";
+  const mine = already("budget").filter((p) => (ownerOf(p) ?? (p.confirmedBy.includes(uid) ? uid : null)) === uid);
+  const current = currentPreferences(confirmed ?? []);
+  const others = already("budget").filter((p) => !mine.includes(p) && current.includes(p)).map((p) => Number(p.value));
+  const latest = mine.filter((p) => current.includes(p));
+  const startBudget = latest.length ? String(Math.min(...latest.map((p) => Number(p.value)))) : "";
   const [budget, setBudget] = useState(startBudget);
 
   const [saving, setSaving] = useState(false);

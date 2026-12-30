@@ -42,8 +42,8 @@ export function conflictMessage(input: {
   if (severity === "info") {
     return pick(
       [
-        `This leg from ${fromName} to ${toName} is technically possible, but it leaves almost no buffer. I'd give yourselves a few more minutes.`,
-        `Getting from ${fromName} to ${toName} fits (~${travelMinutes} min), but the schedule is tight. A little breathing room would help.`,
+        `You can make it from ${fromName} to ${toName}, but with almost no time to spare. I'd leave a few more minutes.`,
+        `Getting from ${fromName} to ${toName} takes about ${travelMinutes} minutes. It fits, but it's tight.`,
       ],
       idempotencyKey,
     );
@@ -51,16 +51,16 @@ export function conflictMessage(input: {
   if (severity === "warning") {
     return pick(
       [
-        `Quick reality check: getting from ${fromName} to ${toName} needs about ${travelMinutes} minutes, but this schedule leaves ${gapMinutes}. Worth tightening up.`,
-        `Heads up, ${fromName} to ${toName} is cutting it close (${travelMinutes} min travel vs ${gapMinutes} min available). I'd move one of these a bit.`,
+        `Getting from ${fromName} to ${toName} takes about ${travelMinutes} minutes, and the plan leaves ${gapMinutes}. A few more minutes would help.`,
+        `${fromName} to ${toName} is cutting it close: ${travelMinutes} minutes of travel, ${gapMinutes} to do it in. I'd move one of them a bit.`,
       ],
       idempotencyKey,
     );
   }
   return pick(
     [
-      `Quick reality check: getting from ${fromName} to ${toName} needs about ${travelMinutes} minutes, but this schedule only leaves ${gapMinutes}. I'd move it later or swap the route.`,
-      `That's not going to work, ${fromName} to ${toName} takes about ${travelMinutes} minutes and you've only got ${gapMinutes}. Let's fix the timing or transport.`,
+      `Getting from ${fromName} to ${toName} takes about ${travelMinutes} minutes, but the plan only leaves ${gapMinutes}. I'd start ${toName} later.`,
+      `That won't work. ${fromName} to ${toName} takes about ${travelMinutes} minutes and you only have ${gapMinutes}. Move one of them, or swap one for something closer.`,
     ],
     idempotencyKey,
   );
@@ -69,8 +69,8 @@ export function conflictMessage(input: {
 export function conflictResolvedMessage(input: { fromName: string; toName: string; idempotencyKey: string }): string {
   return pick(
     [
-      `Good news, ${input.fromName} to ${input.toName} works now. You're back on track.`,
-      `That conflict between ${input.fromName} and ${input.toName} is resolved. You're good.`,
+      `${input.fromName} to ${input.toName} works now.`,
+      `Fixed. You have time to get from ${input.fromName} to ${input.toName}.`,
     ],
     input.idempotencyKey,
   );
@@ -110,8 +110,8 @@ export function gapFillMessage(input: {
 export function recommendationAcceptedMessage(input: { placeName: string; idempotencyKey: string }): string {
   return pick(
     [
-      `Added ${input.placeName} to the plan. It keeps the route within your available gap.`,
-      `${input.placeName} is on the itinerary now, the timing still works with everything around it.`,
+      `Added ${input.placeName} to the plan. Nothing else had to move.`,
+      `${input.placeName} is in the plan, and the timing still works.`,
     ],
     input.idempotencyKey,
   );
@@ -130,7 +130,7 @@ export function sunsetSuggestionMessage(input: {
   const { dinnerName, placeName, minutesBeforeDinner, idempotencyKey } = input;
   return pick(
     [
-      `Sunset lands about ${minutesBeforeDinner} minutes before ${dinnerName}. ${placeName} is right on the way and worth a quick look on the way over.`,
+      `Sunset lands about ${minutesBeforeDinner} minutes before ${dinnerName}. ${placeName} is on the way and has the view.`,
       `You'll catch sunset roughly ${minutesBeforeDinner} minutes before ${dinnerName}. ${placeName} is a short, scenic detour if you want to see it.`,
     ],
     idempotencyKey,
@@ -158,8 +158,8 @@ export function preferencesHeardMessage(input: { summaryLine: string; idempotenc
 export function pollCreatedMessage(input: { question: string; recommendedTitle: string; idempotencyKey: string }): string {
   return pick(
     [
-      `I put together a quick poll: "${input.question}", I'd lean toward ${input.recommendedTitle}, but it's your call.`,
-      `Looks like there's a real tradeoff here, so I made a poll: "${input.question}". My pick is ${input.recommendedTitle}.`,
+      `You want different things here, so I made a poll. I'd go with ${input.recommendedTitle}, but it's your call.`,
+      `You're split on this one: "${input.question}" I made a poll. My pick is ${input.recommendedTitle}.`,
     ],
     input.idempotencyKey,
   );
@@ -169,15 +169,15 @@ export function pollResolvedMessage(input: { question: string; winningTitle: str
   if (!input.winningTitle) {
     return pick(
       [
-        `The group is split on "${input.question}" and it can't be resolved automatically, someone will need to make the call.`,
+        `The vote is tied: "${input.question}" Somebody needs to make the call.`,
       ],
       input.idempotencyKey,
     );
   }
   return pick(
     [
-      `The group decided: ${input.winningTitle} for "${input.question}". Updating the plan now.`,
-      `"${input.question}" is settled, going with ${input.winningTitle}.`,
+      `You picked ${input.winningTitle}.`,
+      `${input.winningTitle} wins the vote.`,
     ],
     input.idempotencyKey,
   );

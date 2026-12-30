@@ -412,6 +412,7 @@ async function hear(messageId: string, text: string): Promise<void> {
         confidence: intent.confidence,
         sourceMessageId: messageId,
         proposedBy: "thirdFriend",
+        saidBy: message.senderId,
         confirmedBy: [],
         status: "suggested",
         createdAt: new Date(),

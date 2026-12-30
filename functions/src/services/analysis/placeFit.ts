@@ -98,9 +98,23 @@ export function fitReasons(place: Pick<PlaceCandidate, "categories" | "servesVeg
   return reasons;
 }
 
+const changedAt = (p: TripPreference): number => {
+  const at = p.updatedAt as unknown as Date | { toDate?: () => Date } | null | undefined;
+  return (at instanceof Date ? at : at?.toDate?.())?.getTime() ?? Infinity; // still being saved, so the newest
+};
+
+/** Whose wish it is. Members can't write as Tether, so saidBy is only trusted on what Tether wrote. */
+export const ownerOf = (p: TripPreference): string | null => (p.proposedBy === "thirdFriend" ? p.saidBy ?? null : p.proposedBy);
+
+/** Drops budgets somebody has since replaced with a new one of their own. */
+export function currentPreferences(prefs: TripPreference[]): TripPreference[] {
+  const budgets = confirmed(prefs, "budget");
+  return prefs.filter((p) => !budgets.includes(p) || !ownerOf(p) || !budgets.some((o) => o !== p && ownerOf(o) === ownerOf(p) && changedAt(o) > changedAt(p)));
+}
+
 /** The daily cap per person. Several people may have named one; the lowest is the one everybody can live with. */
 export function dailyBudget(settings: Pick<TripSettings, "budgetPerPerson"> | undefined, prefs: TripPreference[]): number | null {
-  const said = confirmed(prefs, "budget").map((p) => Number(p.value)).filter((n) => Number.isFinite(n) && n > 0);
+  const said = confirmed(currentPreferences(prefs), "budget").map((p) => Number(p.value)).filter((n) => Number.isFinite(n) && n > 0);
   return said.length ? Math.min(...said) : settings?.budgetPerPerson ?? null;
 }
 
