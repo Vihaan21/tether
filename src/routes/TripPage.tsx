@@ -6,6 +6,7 @@ import { ItinerarySheet } from "../components/itinerary/ItinerarySheet";
 import { TripMap } from "../components/map/TripMap";
 import { PlanBoard } from "../components/plan/PlanBoard";
 import { DemoBar } from "../components/trip/DemoBar";
+import { TripOnboardingModal } from "../components/trip/TripOnboardingModal";
 import { TripTopBar } from "../components/trip/TripTopBar";
 import { Button, buttonClass } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -58,6 +59,7 @@ const VIEWS: Array<[View, string]> = [
 function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: string; name: string; onSignOut?: () => void }) {
   const [view, setView] = useState<View>("plan");
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [editingWishes, setEditingWishes] = useState(false);
   const isOnline = useOnlineStatus();
   const { trip: storedTrip, loading, error } = useTrip(tripId);
   // Rules only let members read these, so wait until the trip itself has loaded.
@@ -123,7 +125,10 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
 
   return (
     <div className="flex h-full flex-col">
-      <TripTopBar trip={trip} names={names} onlineUids={onlineUids} analysis={analysis} isOnline={isOnline} onSignOut={onSignOut} />
+      <TripTopBar trip={trip} names={names} onlineUids={onlineUids} analysis={analysis} isOnline={isOnline} onEditWishes={() => setEditingWishes(true)} onSignOut={onSignOut} />
+      {editingWishes && (
+        <TripOnboardingModal open tripId={tripId} uid={uid} confirmed={preferences} currentPace={trip.settings.pace} onDone={() => setEditingWishes(false)} />
+      )}
       {isSandboxTrip(tripId) && (
         <DemoBar
           uid={uid}
@@ -221,6 +226,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
             stops={stops}
             preferences={preferences}
             onShowStop={showStop}
+            onEditWishes={() => setEditingWishes(true)}
           />
         </div>
       </div>

@@ -28,10 +28,11 @@ type Props = {
   stops: TripStop[];
   preferences: TripPreference[];
   onShowStop: (stopId: string) => void;
+  onEditWishes: () => void;
 };
 
 export function DecisionsPanel(props: Props) {
-  const { tripId, uid, polls, recommendations, conflicts, stops, preferences, onShowStop } = props;
+  const { tripId, uid, polls, recommendations, conflicts, stops, preferences, onShowStop, onEditWishes } = props;
   const open = polls.filter((p) => p.status === "open");
   const settled = polls.filter((p) => p.status !== "open");
   // One suggestion at a time (SPEC 3.1). The next appears once this one is decided.
@@ -59,7 +60,11 @@ export function DecisionsPanel(props: Props) {
                 adjustment
               </span>
               <span className="text-sm text-text-secondary">
-                {c.severity === "info" ? "The connection is tight" : "There isn't enough time to get there"}
+                {c.severity === "info"
+                  ? "The connection is tight"
+                  : (c.availableGapMinutes ?? 0) < 0
+                    ? "It starts before the last one ends"
+                    : "There isn't enough time to get there"}
               </span>
             </span>
             <ArrowRight size={16} className="shrink-0 text-danger" aria-hidden="true" />
@@ -79,7 +84,7 @@ export function DecisionsPanel(props: Props) {
           </p>
         )}
 
-        <Heard tripId={tripId} uid={uid} preferences={preferences} stops={stops} />
+        <Heard tripId={tripId} uid={uid} preferences={preferences} stops={stops} onEdit={onEditWishes} />
       </div>
     </section>
   );
@@ -232,7 +237,7 @@ const GROUPS: Array<[PreferenceCategory, string]> = [
   ["pace", "Pace"],
 ];
 
-function Heard({ tripId, uid, preferences, stops }: { tripId: string; uid: string; preferences: TripPreference[]; stops: TripStop[] }) {
+function Heard({ tripId, uid, preferences, stops, onEdit }: { tripId: string; uid: string; preferences: TripPreference[]; stops: TripStop[]; onEdit: () => void }) {
   const missing = stops.length > 0 ? unmetWishes(stops, preferences) : [];
   // Two people can ask for the same thing. List it once, confirmed version first.
   const visible = preferences
@@ -241,7 +246,12 @@ function Heard({ tripId, uid, preferences, stops }: { tripId: string; uid: strin
     .filter((p, i, all) => all.findIndex((q) => q.category === p.category && q.value === p.value) === i);
   return (
     <div className="px-4 py-4">
-      <h3 className="text-base font-bold">What Tether heard</h3>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-base font-bold">What Tether heard</h3>
+        <button type="button" onClick={onEdit} className="-mr-2 h-8 rounded-md px-2 text-sm font-semibold text-primary hover:bg-surface-hover">
+          Add or change
+        </button>
+      </div>
       {visible.length === 0 ? (
         <p className="mt-1 text-[15px] text-text-secondary">Preferences from the chat show up here to confirm or remove.</p>
       ) : (

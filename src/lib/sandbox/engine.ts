@@ -461,7 +461,7 @@ export function setPreference(id: string, patch: Partial<TripPreference>, uid?: 
 
 export function addPreferences(
   uid: string,
-  entries: Array<{ category: PreferenceCategory; value: string; label: string }>,
+  entries: Array<{ category: PreferenceCategory; value: string | number; label: string }>,
 ): void {
   mutate((s) => {
     for (const entry of entries) {

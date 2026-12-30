@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
-import { saveOnboardingPreferences, setTripPace } from "../../lib/actions";
-import type { PreferenceCategory } from "../../types/trip";
+import { dismissPreference, saveOnboardingPreferences, setTripPace } from "../../lib/actions";
+import { formatCurrency } from "../../lib/format";
+import type { PreferenceCategory, TripPreference } from "../../types/trip";
 
 // Tag vocabulary matches INTEREST_TAG_TO_SEARCH_CATEGORY in
 // functions/src/services/analysis/suggestionsAnalysis.ts — the `value`
@@ -10,6 +11,7 @@ import type { PreferenceCategory } from "../../types/trip";
 // not just display copy. Keep the two in sync if either changes.
 const ACTIVITY_OPTIONS = [
   { value: "sightseeing", label: "Sightseeing & culture" },
+  { value: "museum", label: "Museums" },
   { value: "outdoors", label: "Outdoors & nature" },
   { value: "shopping", label: "Shopping" },
   { value: "local_markets", label: "Local markets" },
@@ -25,6 +27,7 @@ const PACE_OPTIONS: Array<{ value: Pace; label: string }> = [
 ];
 
 const FOOD_OPTIONS = [
+  { value: "food", label: "Great food" },
   { value: "local_cuisine", label: "Local cuisine" },
   { value: "street_food", label: "Street food" },
   { value: "fine_dining", label: "Fine dining" },
@@ -78,44 +81,70 @@ function toggled<T>(set: Set<T>, value: T): Set<T> {
 }
 
 /**
- * Asked once, right after a trip is created. Answers are saved as confirmed
- * preferences and narrow which places Tether searches for. Skippable.
+ * What one person wants, without having to phrase it in the chat. Asked once
+ * after a trip is created (skippable) and open any time from the trip room,
+ * where it starts from what the group has already confirmed.
  */
 export function TripOnboardingModal({
   open,
   tripId,
   uid,
+  confirmed,
+  currentPace,
   onDone,
 }: {
   open: boolean;
   tripId: string;
   uid: string;
+  /** Only in the trip room. */
+  confirmed?: TripPreference[];
+  currentPace?: Pace;
   onDone: () => void;
 }) {
-  const [interests, setInterests] = useState<Set<string>>(new Set());
-  const [dietary, setDietary] = useState<Set<string>>(new Set());
-  const [pace, setPace] = useState<Pace | null>(null);
+  const editing = confirmed !== undefined;
+  const already = (category: PreferenceCategory) => (confirmed ?? []).filter((p) => p.status === "confirmed" && p.category === category);
+  const [interests, setInterests] = useState(() => new Set(already("interest").map((p) => String(p.value))));
+  const [dietary, setDietary] = useState(() => new Set(already("constraint").map((p) => String(p.value))));
+  const [pace, setPace] = useState<Pace | null>(currentPace ?? null);
+  const mine = already("budget").filter((p) => p.proposedBy === uid || p.confirmedBy.includes(uid));
+  const others = already("budget").filter((p) => !mine.includes(p)).map((p) => Number(p.value));
+  const startBudget = mine.length ? String(Math.min(...mine.map((p) => Number(p.value)))) : "";
+  const [budget, setBudget] = useState(startBudget);
 
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
 
   // Saved before the room opens: the first nearby places are chosen from these answers.
   async function finish() {
-    const entries: Array<{ category: PreferenceCategory; value: string; label: string }> = [
+    const entries: Array<{ category: PreferenceCategory; value: string | number; label: string }> = [
       ...[...ACTIVITY_OPTIONS, ...FOOD_OPTIONS]
-        .filter((o) => interests.has(o.value))
+        .filter((o) => interests.has(o.value) && !already("interest").some((p) => p.value === o.value))
         .map((o) => ({ category: "interest" as const, ...o })),
-      ...DIETARY_OPTIONS.filter((o) => dietary.has(o.value)).map((o) => ({ category: "constraint" as const, ...o })),
-      ...PACE_OPTIONS.filter((o) => o.value === pace).map((o) => ({
+      ...DIETARY_OPTIONS.filter((o) => dietary.has(o.value) && !already("constraint").some((p) => p.value === o.value)).map((o) => ({ category: "constraint" as const, ...o })),
+      ...(budget !== startBudget && Number(budget) > 0
+        ? [{ category: "budget" as const, value: Number(budget), label: `~$${Number(budget)}/day per person` }]
+        : []),
+      ...PACE_OPTIONS.filter((o) => o.value === pace && pace !== currentPace).map((o) => ({
         category: "pace" as const,
         value: o.value,
         label: `${o.label} pace`,
       })),
     ];
+    const known = new Set([...ACTIVITY_OPTIONS, ...FOOD_OPTIONS, ...DIETARY_OPTIONS].map((o) => o.value));
+    const dropped = [
+      ...already("interest").filter((p) => known.has(String(p.value)) && !interests.has(String(p.value))),
+      ...already("constraint").filter((p) => known.has(String(p.value)) && !dietary.has(String(p.value))),
+      ...(budget !== startBudget ? mine : []),
+      ...(pace !== currentPace ? already("pace") : []),
+    ];
     setSaving(true);
     setFailed(false);
     try {
-      await Promise.all([saveOnboardingPreferences(tripId, uid, entries), pace ? setTripPace(tripId, pace) : undefined]);
+      await Promise.all([
+        ...dropped.map((p) => dismissPreference(tripId, p.id)),
+        entries.length ? saveOnboardingPreferences(tripId, uid, entries) : undefined,
+        pace && pace !== currentPace ? setTripPace(tripId, pace) : undefined,
+      ]);
       onDone();
     } catch {
       setFailed(true);
@@ -124,24 +153,49 @@ export function TripOnboardingModal({
   }
 
   return (
-    <Modal open={open} onClose={onDone} title="What are you into?">
+    <Modal open={open} onClose={onDone} title={editing ? "What should this trip respect?" : "What are you into?"}>
       <div className="flex flex-col gap-5">
         <Choices legend="Things to do" options={ACTIVITY_OPTIONS} selected={interests} onToggle={(v) => setInterests((s) => toggled(s, v))} />
         <Choices legend="Food" options={FOOD_OPTIONS} selected={interests} onToggle={(v) => setInterests((s) => toggled(s, v))} />
         <Choices legend="Dietary needs" options={DIETARY_OPTIONS} selected={dietary} onToggle={(v) => setDietary((s) => toggled(s, v))} />
+        <div>
+          <label htmlFor="daily-budget" className="text-[15px] font-bold">
+            Budget per person, per day
+          </label>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-text-secondary">$</span>
+            <input
+              id="daily-budget"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={5000}
+              step={1}
+              className="field w-32"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+              placeholder="No limit"
+            />
+          </div>
+          <p className="mt-1.5 text-sm text-text-muted">
+            {others.length > 0
+              ? `Someone else set ${formatCurrency(Math.min(...others))}. Tether plans to the lowest limit.`
+              : "If several people set one, Tether plans to the lowest."}
+          </p>
+        </div>
         <Choices legend="Pace" options={PACE_OPTIONS} selected={new Set(pace ? [pace] : [])} onToggle={(v) => setPace(v === pace ? null : v)} />
       </div>
       {failed && (
         <p role="alert" className="mt-4 text-sm text-danger">
-          Your answers didn't save. Try again, or skip and tell Tether in the chat.
+          Your answers didn't save. Try again, or tell Tether in the chat.
         </p>
       )}
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onDone}>
-          Skip
+          {editing ? "Cancel" : "Skip"}
         </Button>
         <Button disabled={saving} onClick={() => void finish()}>
-          Open the trip
+          {editing ? "Save" : "Open the trip"}
         </Button>
       </div>
     </Modal>

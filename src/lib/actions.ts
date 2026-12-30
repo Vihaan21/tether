@@ -306,7 +306,7 @@ export async function joinTrip(tripId: string): Promise<void> {
 export async function saveOnboardingPreferences(
   tripId: string,
   uid: string,
-  entries: Array<{ category: PreferenceCategory; value: string; label: string }>,
+  entries: Array<{ category: PreferenceCategory; value: string | number; label: string }>,
 ): Promise<void> {
   if (isSandboxTrip(tripId)) return demo.addPreferences(uid, entries);
   const now = new Date();

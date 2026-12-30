@@ -1,6 +1,8 @@
-import { CalendarPlus, Printer } from "lucide-react";
+import { CalendarPlus, Copy, Printer } from "lucide-react";
 import { dayDate, formatCurrency, formatDateRange, formatDuration, formatShortDate, formatTime, formatWeekday } from "../../lib/format";
 import { downloadCalendar } from "../../lib/calendar";
+import { itineraryText, mapLink } from "../../lib/share";
+import { announce } from "../../lib/notify";
 import { MODE_LABEL, stopsOnDay } from "../../lib/plan";
 import type { Trip, TripAnalysis, TripConflict, TripPoll, TripStop } from "../../types/trip";
 
@@ -26,6 +28,16 @@ export function ItinerarySheet({
   const openConflicts = conflicts.filter((c) => !c.resolved && c.severity !== "info").length;
   const reasons = analysis?.preferenceSummary.slice(0, 5) ?? [];
 
+  async function copy() {
+    const text = itineraryText(trip, planned);
+    try {
+      await navigator.clipboard.writeText(text);
+      announce("Copied. Paste it in the group chat");
+    } catch {
+      window.prompt("Copy the plan", text);
+    }
+  }
+
   const action =
     "no-print inline-flex h-9 items-center gap-1.5 rounded-lg border border-rule px-3 text-sm font-semibold text-ink hover:border-ink-soft";
 
@@ -40,7 +52,10 @@ export function ItinerarySheet({
           <p className="text-base text-ink-soft">{memberNames.join(", ")}</p>
         </div>
         {planned.length > 0 && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={action} onClick={() => void copy()}>
+              <Copy size={15} aria-hidden="true" /> Copy as text
+            </button>
             <button type="button" className={action} onClick={() => downloadCalendar(trip, planned)}>
               <CalendarPlus size={15} aria-hidden="true" /> Add to calendar
             </button>
@@ -87,7 +102,9 @@ export function ItinerarySheet({
                   <li key={s.id} className="grid grid-cols-[76px_minmax(0,1fr)_auto] gap-x-4 border-b border-rule py-3">
                     <span className="text-[15px] font-bold tabular-nums">{formatTime(s.startTime)}</span>
                     <span>
-                      <span className="block text-base font-bold leading-snug">{s.name}</span>
+                      <a href={mapLink(s, i > 0 ? list[i - 1] : undefined)} target="_blank" rel="noreferrer" title={i > 0 ? `Directions from ${list[i - 1].name}` : "Open in Google Maps"} className="block w-fit text-base font-bold leading-snug decoration-rule underline-offset-4 hover:underline">
+                        {s.name}
+                      </a>
                       <span className="block text-sm text-ink-soft">
                         {leg && `${formatDuration(leg.durationMinutes)} ${MODE_LABEL[leg.mode]} from ${list[i - 1].name}. `}
                         Until {formatTime(s.endTime)}.

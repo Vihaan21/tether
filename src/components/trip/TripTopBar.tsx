@@ -15,6 +15,7 @@ export function TripTopBar({
   onlineUids,
   analysis,
   isOnline,
+  onEditWishes,
   onSignOut,
 }: {
   trip: Trip;
@@ -22,6 +23,7 @@ export function TripTopBar({
   onlineUids: Set<string>;
   analysis: TripAnalysis | null;
   isOnline: boolean;
+  onEditWishes: () => void;
   onSignOut?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -55,7 +57,7 @@ export function TripTopBar({
         </p>
       )}
 
-      <Budget analysis={analysis} />
+      <Budget analysis={analysis} onEdit={onEditWishes} />
 
       <ul className="hidden -space-x-2 sm:flex" aria-label="Travelers">
         {trip.members.map((uid) => (
@@ -90,24 +92,24 @@ const STATUS = {
   unknown: ["bg-text-muted", "No budget set"],
 } as const;
 
-function Budget({ analysis }: { analysis: TripAnalysis | null }) {
+function Budget({ analysis, onEdit }: { analysis: TripAnalysis | null; onEdit: () => void }) {
   if (!analysis) return null;
   const { estimatedPerPerson, targetPerPerson, status, correctionSuggestion } = analysis.budget;
   const [tone, label] = STATUS[status];
   const ratio = targetPerPerson ? Math.min(1, estimatedPerPerson / targetPerPerson) : 0;
   return (
-    <div className="hidden w-52 md:block" title={correctionSuggestion ?? undefined}>
-      <p className="flex justify-between gap-2 text-sm tabular-nums">
+    <button type="button" onClick={onEdit} aria-label="Change the budget" className="hidden w-52 rounded-md text-left md:block" title={correctionSuggestion ?? "Change the budget"}>
+      <span className="flex justify-between gap-2 text-sm tabular-nums">
         <span className="font-bold">{estimatedPerPerson < 0.5 ? "$0" : formatCurrency(Math.round(estimatedPerPerson))} each</span>
         <span className="text-text-secondary">
-          {targetPerPerson ? `of ${formatCurrency(targetPerPerson)}` : label}
+          {targetPerPerson ? `of ${formatCurrency(targetPerPerson)}` : <span className="font-semibold text-primary">Set a budget</span>}
         </span>
-      </p>
+      </span>
       {targetPerPerson ? (
-        <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={targetPerPerson} aria-valuenow={Math.round(estimatedPerPerson)} className="mt-1 h-1.5 overflow-hidden rounded-full bg-border">
-          <div className={`h-full rounded-full transition-[width] duration-300 ${tone}`} style={{ width: `${ratio * 100}%` }} />
-        </div>
+        <span role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={targetPerPerson} aria-valuenow={Math.round(estimatedPerPerson)} className="mt-1 block h-1.5 overflow-hidden rounded-full bg-border">
+          <span className={`block h-full rounded-full transition-[width] duration-300 ${tone}`} style={{ width: `${ratio * 100}%` }} />
+        </span>
       ) : null}
-    </div>
+    </button>
   );
 }

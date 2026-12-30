@@ -6,6 +6,7 @@ import { buildDemoBundle } from "../../functions/src/seed/fixtures";
 import { buildCalendar } from "./calendar";
 import { formatDateRange, formatDuration, toDateInput } from "./format";
 import { bestSlot, slotFor, stopsOnDay, toHhMm, tripDayCount } from "./plan";
+import { itineraryText, mapLink } from "./share";
 import { parseTripCode } from "./tripId";
 import { fromWallClock, toWallClock } from "./wallClock";
 
@@ -79,5 +80,22 @@ describe("calendar export", () => {
     expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(1);
     expect(text).toContain("SUMMARY:Lunch\\, then coffee\\; maybe\r\n");
     expect(text).toMatch(/DTSTART:\d{8}T113000\r\n/);
+  });
+});
+
+describe("sharing the plan", () => {
+  it("reads like something you'd paste in a group chat", () => {
+    const text = itineraryText(trip, stopsOnDay(stops, 1));
+    expect(text).toContain("NYC Weekend: New York City, NY");
+    expect(text).toContain("11:30 AM  Chelsea Market ($18)");
+    expect(text).toContain("1:10 PM  The High Line (8 min walk, Free)");
+    expect(text).not.toMatch(/undefined|null|NaN/);
+  });
+
+  it("links to directions the way the plan travels", () => {
+    const [first, second] = stopsOnDay(stops, 1);
+    expect(mapLink(first)).toContain("/maps/search/");
+    expect(mapLink(second, first)).toContain("travelmode=walking");
+    expect(mapLink(second, first)).toContain(`destination=${second.lat}%2C${second.lng}`);
   });
 });

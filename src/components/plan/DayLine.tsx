@@ -42,7 +42,7 @@ export function DayLine(props: Props) {
   const end = useDroppable({ id: `end-${day}` });
 
   return (
-    <section aria-label={`Day ${day}, ${formatWeekday(date)}`} className="flex min-w-[300px] flex-1 flex-col">
+    <section aria-label={`Day ${day}, ${formatWeekday(date)}`} id={`day-${day}`} className="flex min-w-[300px] flex-1 scroll-ml-1 scroll-mt-16 flex-col md:snap-start">
       <header
         ref={start.setNodeRef}
         className={`flex items-center gap-3 rounded-lg py-2 transition-colors ${start.isOver ? "bg-primary-soft" : ""}`}
@@ -237,14 +237,16 @@ function Track({
           </div>
         ) : (
           leg && (
-            <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-text-secondary">
-              <Icon size={14} aria-hidden="true" />
+            <p className="flex gap-x-1.5 text-sm text-text-secondary">
+              <Icon size={14} className="mt-[3px] shrink-0" aria-hidden="true" />
+              <span className="flex flex-wrap gap-x-1.5">
               <span className="tabular-nums">
                 {formatDuration(leg.durationMinutes)} {MODE_LABEL[leg.mode]}
                 {leg.estimatedCostPerPerson ? `, ${formatCurrency(leg.estimatedCostPerPerson)}` : ""}
               </span>
               {conflict && <span className="text-warning">Tight connection</span>}
               {spare >= 60 && <span className="text-text-muted">then {formatDuration(spare)} free</span>}
+              </span>
             </p>
           )
         )}

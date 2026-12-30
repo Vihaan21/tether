@@ -18,9 +18,9 @@ import { NearbyPlaces } from "./NearbyPlaces";
 import { ScheduleModal } from "./ScheduleModal";
 import { SkeletonList } from "../ui/Skeleton";
 import { addSuggestionToDay, setStopStatus, updateStopSchedule } from "../../lib/actions";
-import { formatTime } from "../../lib/format";
+import { dayDate, formatTime, formatWeekday } from "../../lib/format";
 import { announce, attempt, attemptWithUndo } from "../../lib/notify";
-import { atTime, bestSlot, emptyDays, minutesBetween, slotFor, stopsOnDay, toHhMm, tripDayCount } from "../../lib/plan";
+import { atTime, bestSlot, dayColor, emptyDays, minutesBetween, slotFor, stopsOnDay, toHhMm, tripDayCount } from "../../lib/plan";
 import type { Trip, TripConflict, TripPreference, TripRecommendation, TripStop, TripSuggestion } from "../../types/trip";
 
 type Editing =
@@ -145,7 +145,22 @@ export function PlanBoard({
       onDragEnd={onDragEnd}
     >
       {open.length > 0 && <DraftPlan trip={trip} days={open} preferences={preferences} uid={uid} />}
-      <div className="flex flex-col gap-x-6 gap-y-8 md:flex-row md:overflow-x-auto md:pb-2">
+      {days.length > 2 && (
+        <nav aria-label="Days" className="-mb-1 flex gap-1.5 overflow-x-auto">
+          {days.map((day) => (
+            <button
+              key={day}
+              type="button"
+              onClick={() => document.getElementById(`day-${day}`)?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" })}
+              className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-text-secondary hover:border-text-muted/60 hover:text-text-primary"
+            >
+              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: dayColor(day) }} aria-hidden="true" />
+              {formatWeekday(dayDate(trip.startDate, day)).slice(0, 3)} {dayDate(trip.startDate, day).getDate()}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div className={`flex flex-col gap-x-6 gap-y-8 md:flex-row md:overflow-x-auto md:pb-2 ${draggingId ? "" : "md:snap-x md:snap-proximity"}`}>
         {days.map((day) => (
           <DayLine
             key={day}
