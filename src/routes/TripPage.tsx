@@ -7,7 +7,7 @@ import { TripMap } from "../components/map/TripMap";
 import { PlanBoard } from "../components/plan/PlanBoard";
 import { DemoBar } from "../components/trip/DemoBar";
 import { TripOnboardingModal } from "../components/trip/TripOnboardingModal";
-import { TripTopBar } from "../components/trip/TripTopBar";
+import { Budget, TripTopBar } from "../components/trip/TripTopBar";
 import { Button, buttonClass } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { SkeletonList } from "../components/ui/Skeleton";
@@ -203,6 +203,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
             </div>
           ) : (
             <div className="flex flex-col gap-4 p-4 room:p-5">
+              {stops.length > 0 && <Budget className="block w-full md:hidden" analysis={analysis} onEdit={() => setEditingWishes(true)} />}
               <TripMap stops={stops} conflicts={conflicts} selectedStopId={selectedStopId} onSelect={setSelectedStopId} />
               <PlanBoard
                 trip={trip}

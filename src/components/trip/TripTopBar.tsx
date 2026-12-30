@@ -57,7 +57,7 @@ export function TripTopBar({
         </p>
       )}
 
-      <Budget analysis={analysis} onEdit={onEditWishes} />
+      <Budget className="hidden w-52 md:block" analysis={analysis} onEdit={onEditWishes} />
 
       <ul className="hidden -space-x-2 sm:flex" aria-label="Travelers">
         {trip.members.map((uid) => (
@@ -92,7 +92,7 @@ const STATUS = {
   unknown: ["bg-text-muted", "No budget set"],
 } as const;
 
-function Budget({ analysis, onEdit }: { analysis: TripAnalysis | null; onEdit: () => void }) {
+export function Budget({ analysis, className, onEdit }: { analysis: TripAnalysis | null; className: string; onEdit: () => void }) {
   if (!analysis) return null;
   const { estimatedPerPerson, targetPerPerson, status, correctionSuggestion } = analysis.budget;
   const [tone, label] = STATUS[status];
@@ -100,7 +100,7 @@ function Budget({ analysis, onEdit }: { analysis: TripAnalysis | null; onEdit: (
   const spent = `${estimatedPerPerson < 0.5 ? "$0" : formatCurrency(Math.round(estimatedPerPerson))} each`;
   const limit = targetPerPerson ? `of ${formatCurrency(targetPerPerson)}` : "Set a budget";
   return (
-    <button type="button" onClick={onEdit} aria-label={targetPerPerson ? `${spent} ${limit}. ${label}. Change the budget` : `${spent} ${limit}`} className="hidden w-52 rounded-md text-left md:block" title={correctionSuggestion ?? "Change the budget"}>
+    <button type="button" onClick={onEdit} aria-label={targetPerPerson ? `${spent} ${limit}. ${label}. Change the budget` : `${spent} ${limit}`} className={`rounded-md text-left ${className}`} title={correctionSuggestion ?? "Change the budget"}>
       <span className="flex justify-between gap-2 text-sm tabular-nums">
         <span className="font-bold">{spent}</span>{" "}
         <span className="text-text-secondary">
