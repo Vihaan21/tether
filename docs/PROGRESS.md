@@ -1268,4 +1268,19 @@ Added a real user path:
 Verified: created `vihaan@tether.test`, joined `nyc-weekend`, trip room
 loaded with chat/poll/timeline.
 
+---
 
+## Ease-of-use pass (Dec 29, 2026)
+
+Works the same in the demo and on real trips.
+
+- Stops can be removed and put back, and their length can be changed. A
+  removed stop keeps its record with status `rejected`, which
+  `firestore.rules` now lets members set. Tether never suggests it again.
+- Move, remove, skip, hide, remove a preference and "Start over" offer Undo.
+- The alternatives under a suggestion can be picked (`chosenPlaceId`).
+- An offer withdrawn because the plan changed can return. One that a person
+  skipped can't.
+- "Add" on a nearby place picks a day and time with room, travel time and
+  likely opening hours (`bestSlot` in `src/lib/plan.ts`).
+- Chat shows example messages until someone writes their first one.

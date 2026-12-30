@@ -1,8 +1,8 @@
 import { useDraggable } from "@dnd-kit/core";
 import { Plus, Star, X } from "lucide-react";
-import { dismissSuggestion } from "../../lib/actions";
+import { dismissSuggestion, restoreSuggestion } from "../../lib/actions";
 import { formatCurrency } from "../../lib/format";
-import { attempt } from "../../lib/notify";
+import { attemptWithUndo } from "../../lib/notify";
 import type { TripSuggestion } from "../../types/trip";
 
 const CATEGORY: Record<string, string> = {
@@ -76,7 +76,7 @@ function Place({ tripId, place, onAdd }: { tripId: string; place: TripSuggestion
       </button>
       <button
         type="button"
-        onClick={() => attempt(dismissSuggestion(tripId, place.id), "Couldn't hide that place. Try again.")}
+        onClick={() => attemptWithUndo(dismissSuggestion(tripId, place.id), `Hid ${place.name}`, () => restoreSuggestion(tripId, place.id), "Couldn't hide that place. Try again.")}
         aria-label={`Hide ${place.name}`}
         title="Hide"
         className="rounded-lg p-2 text-text-muted hover:bg-surface-hover hover:text-text-primary"

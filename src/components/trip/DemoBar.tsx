@@ -1,3 +1,4 @@
+import { announce } from "../../lib/notify";
 import { Check, ExternalLink, RotateCcw } from "lucide-react";
 import { DEMO_MEMBER_NAMES } from "../../data/mockTripData";
 import { resetSandbox, setSandboxUid } from "../../lib/sandbox/store";
@@ -78,7 +79,7 @@ export function DemoBar({
         >
           Join as {others[0][1]} <ExternalLink size={13} aria-hidden="true" />
         </a>
-        <button type="button" onClick={resetSandbox} className="inline-flex items-center gap-1 font-semibold hover:text-text-primary">
+        <button type="button" onClick={() => announce("Demo started over", { label: "Undo", run: resetSandbox() })} className="inline-flex items-center gap-1 font-semibold hover:text-text-primary">
           <RotateCcw size={13} aria-hidden="true" /> Start over
         </button>
       </div>

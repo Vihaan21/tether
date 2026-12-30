@@ -5,8 +5,8 @@ import { LogoMark } from "../ui/Logo";
 import { EmptyState } from "../ui/EmptyState";
 import { SkeletonList } from "../ui/Skeleton";
 import { formatTime } from "../../lib/format";
-import { attempt } from "../../lib/notify";
-import { confirmPreference, dismissPreference, sendChatMessage, setPrivacyMode } from "../../lib/actions";
+import { attempt, attemptWithUndo } from "../../lib/notify";
+import { confirmPreference, dismissPreference, restorePreference, sendChatMessage, setPrivacyMode } from "../../lib/actions";
 import type { Trip, TripMessage, TripPreference } from "../../types/trip";
 
 type Props = {
@@ -23,6 +23,8 @@ type Props = {
 
 export function ChatPanel({ trip, messages, preferences, loading, active, uid, userName, onShowStop }: Props) {
   const end = useRef<HTMLDivElement>(null);
+  // The demo opens with a chat already in it; those messages have numbered ids.
+  const spoken = messages.some((m) => m.senderId === uid && !/^msg-\d+$/.test(m.id));
   const listening = trip.settings.privacyMode === "chat_analysis_on";
 
   useEffect(() => {
@@ -86,7 +88,10 @@ export function ChatPanel({ trip, messages, preferences, loading, active, uid, u
         <div ref={end} />
       </div>
 
-      <Composer onSend={(text) => sendChatMessage(trip.id, { uid, name: userName, text })} />
+      <Composer
+        examples={listening && !spoken ? EXAMPLES : []}
+        onSend={(text) => sendChatMessage(trip.id, { uid, name: userName, text })}
+      />
     </section>
   );
 }
@@ -184,7 +189,7 @@ export function HeardChip({ preference: p, tripId, uid }: { preference: TripPref
           type="button"
           aria-label={`Confirm ${p.label}`}
           onClick={() => attempt(confirmPreference(tripId, p.id, uid), "Couldn't save that. Try again.")}
-          className="ml-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-on-primary hover:bg-primary-hover"
+          className="ml-1.5 flex h-6 w-6 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9 items-center justify-center rounded-full bg-primary text-on-primary hover:bg-primary-hover"
         >
           <Check size={12} strokeWidth={3} />
         </button>
@@ -192,8 +197,8 @@ export function HeardChip({ preference: p, tripId, uid }: { preference: TripPref
       <button
         type="button"
         aria-label={`Remove ${p.label}`}
-        onClick={() => attempt(dismissPreference(tripId, p.id), "Couldn't remove that. Try again.")}
-        className="ml-1 flex h-6 w-6 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text-primary"
+        onClick={() => attemptWithUndo(dismissPreference(tripId, p.id), `Removed "${p.label}"`, () => restorePreference(tripId, p), "Couldn't remove that. Try again.")}
+        className="ml-1 flex h-6 w-6 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text-primary"
       >
         <X size={12} />
       </button>
@@ -201,7 +206,11 @@ export function HeardChip({ preference: p, tripId, uid }: { preference: TripPref
   );
 }
 
-function Composer({ onSend }: { onSend: (text: string) => Promise<void> }) {
+/** Shown until someone writes their first message, so nobody has to guess what Tether understands. */
+const EXAMPLES = ["I'm vegetarian", "Under $90 a day", "No museums", "I'd love live music"];
+
+function Composer({ examples, onSend }: { examples: string[]; onSend: (text: string) => Promise<void> }) {
+  const input = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
   const [failed, setFailed] = useState(false);
 
@@ -228,18 +237,37 @@ function Composer({ onSend }: { onSend: (text: string) => Promise<void> }) {
   return (
     <div className="shrink-0 border-t border-border p-3">
       {failed && <p className="mb-2 text-sm text-danger">That didn't send. Check your connection and try again.</p>}
+      {examples.length > 0 && !text && (
+        <ul aria-label="Things you could say" className="mb-2 flex flex-wrap gap-1.5">
+          {examples.map((example) => (
+            <li key={example}>
+              <button
+                type="button"
+                onClick={() => {
+                  setText(example);
+                  input.current?.focus();
+                }}
+                className="h-8 rounded-full border border-border px-3 text-sm text-text-secondary hover:border-text-muted/60 hover:text-text-primary"
+              >
+                {example}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex items-end gap-2 rounded-xl border border-border bg-bg p-1.5 focus-within:border-primary">
         <label htmlFor="composer" className="sr-only">
           Message the group
         </label>
         <textarea
+          ref={input}
           id="composer"
           value={text}
           maxLength={2000}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           rows={2}
-          placeholder="Vegetarian only, and I'd love a museum"
+          placeholder="Message the group"
           className="max-h-32 min-h-[46px] flex-1 resize-none bg-transparent px-2 py-1 text-[15px] placeholder:text-text-muted focus:outline-none"
         />
         <button

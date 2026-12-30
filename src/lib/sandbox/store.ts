@@ -127,10 +127,17 @@ export function subscribe(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export function resetSandbox(): void {
+/** Starts over. Returns a function that brings the old state back. */
+export function resetSandbox(): () => void {
+  const before = structuredClone(getState());
   state = create();
   save();
   emit();
+  return () => {
+    state = before;
+    save();
+    emit();
+  };
 }
 
 if (typeof window !== "undefined") {

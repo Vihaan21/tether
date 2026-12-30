@@ -81,7 +81,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
     [storedTrip],
   );
   const timeZone = storedTrip?.timeZone;
-  const stops = useMemo(
+  const everyStop = useMemo(
     () =>
       storedStops.map((s) => ({
         ...s,
@@ -90,6 +90,8 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
       })),
     [storedStops, timeZone],
   );
+  const stops = useMemo(() => everyStop.filter((s) => s.status !== "rejected"), [everyStop]);
+  const removedStops = useMemo(() => everyStop.filter((s) => s.status === "rejected"), [everyStop]);
   const profiles = useMemberProfiles(trip?.members ?? []);
   const isMember = trip !== null;
 
@@ -191,6 +193,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
               <PlanBoard
                 trip={trip}
                 stops={stops}
+                removedStops={removedStops}
                 conflicts={conflicts}
                 recommendations={recommendations}
                 suggestions={suggestions}
@@ -198,6 +201,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
                 uid={uid}
                 selectedStopId={selectedStopId}
                 onSelect={setSelectedStopId}
+                onShow={showStop}
               />
             </div>
           )}

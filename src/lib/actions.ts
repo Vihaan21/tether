@@ -89,17 +89,33 @@ export async function votePoll(
   await setDoc(pollVoteDoc(tripId, pollId, uid), { uid, optionId, updatedAt: new Date() });
 }
 
-export async function acceptRecommendation(tripId: string, recommendationId: string): Promise<void> {
-  if (isSandboxTrip(tripId)) return demo.decideRecommendation(recommendationId, "accepted");
+/** Puts a removed or skipped preference back the way it was. */
+export async function restorePreference(tripId: string, preference: TripPreference): Promise<void> {
+  const { id, status } = preference;
+  if (isSandboxTrip(tripId)) return demo.setPreference(id, { status });
+  await updateDoc(preferenceDoc(tripId, id), { status, updatedAt: new Date() });
+}
+
+/** Accepts the suggestion, or one of the alternatives it came with. */
+export async function acceptRecommendation(tripId: string, recommendationId: string, chosenPlaceId?: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.decideRecommendation(recommendationId, "accepted", chosenPlaceId);
   // Full conflict/budget re-analysis and stop creation on acceptance is a
   // Cloud Function's job (Section 22) — this only flips the client-visible
   // status flag, which is all a trip member is permitted to write.
-  await updateDoc(recommendationDoc(tripId, recommendationId), { status: "accepted" });
+  await updateDoc(recommendationDoc(tripId, recommendationId), {
+    status: "accepted",
+    ...(chosenPlaceId ? { chosenPlaceId } : {}),
+  });
 }
 
 export async function dismissRecommendation(tripId: string, recommendationId: string): Promise<void> {
   if (isSandboxTrip(tripId)) return demo.decideRecommendation(recommendationId, "dismissed");
   await updateDoc(recommendationDoc(tripId, recommendationId), { status: "dismissed" });
+}
+
+export async function restoreRecommendation(tripId: string, recommendationId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.restoreRecommendation(recommendationId);
+  await updateDoc(recommendationDoc(tripId, recommendationId), { status: "active" });
 }
 
 /**
@@ -154,6 +170,20 @@ export async function addSuggestionToDay(
 export async function dismissSuggestion(tripId: string, suggestionId: string): Promise<void> {
   if (isSandboxTrip(tripId)) return demo.dismissSuggestion(suggestionId);
   await updateDoc(suggestionDoc(tripId, suggestionId), { status: "dismissed", updatedAt: new Date() });
+}
+
+export async function restoreSuggestion(tripId: string, suggestionId: string): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.restoreSuggestion(suggestionId);
+  await updateDoc(suggestionDoc(tripId, suggestionId), { status: "active", updatedAt: new Date() });
+}
+
+/**
+ * Takes a stop out of the plan, or puts it back. Removed stops are kept as
+ * "rejected" so Undo works and Tether knows not to suggest the place again.
+ */
+export async function setStopStatus(tripId: string, stopId: string, status: TripStop["status"]): Promise<void> {
+  if (isSandboxTrip(tripId)) return demo.setStopStatus(stopId, status);
+  await updateDoc(stopDoc(tripId, stopId), { status, updatedAt: new Date() });
 }
 
 export async function updateStopSchedule(

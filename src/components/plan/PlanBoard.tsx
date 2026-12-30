@@ -16,9 +16,10 @@ import { DayLine } from "./DayLine";
 import { NearbyPlaces } from "./NearbyPlaces";
 import { ScheduleModal } from "./ScheduleModal";
 import { SkeletonList } from "../ui/Skeleton";
-import { addSuggestionToDay, updateStopSchedule } from "../../lib/actions";
-import { attempt } from "../../lib/notify";
-import { atTime, minutesBetween, slotFor, stopsOnDay, toHhMm, tripDayCount } from "../../lib/plan";
+import { addSuggestionToDay, setStopStatus, updateStopSchedule } from "../../lib/actions";
+import { formatTime } from "../../lib/format";
+import { announce, attempt, attemptWithUndo } from "../../lib/notify";
+import { atTime, bestSlot, minutesBetween, slotFor, stopsOnDay, toHhMm, tripDayCount } from "../../lib/plan";
 import type { Trip, TripConflict, TripRecommendation, TripStop, TripSuggestion } from "../../types/trip";
 
 type Editing =
@@ -33,6 +34,7 @@ const collide: CollisionDetection = (args) => {
 export function PlanBoard({
   trip,
   stops,
+  removedStops,
   conflicts,
   recommendations,
   suggestions,
@@ -40,9 +42,11 @@ export function PlanBoard({
   uid,
   selectedStopId,
   onSelect,
+  onShow,
 }: {
   trip: Trip;
   stops: TripStop[];
+  removedStops: TripStop[];
   conflicts: TripConflict[];
   recommendations: TripRecommendation[];
   suggestions: TripSuggestion[];
@@ -50,6 +54,7 @@ export function PlanBoard({
   uid: string;
   selectedStopId: string | null;
   onSelect: (id: string) => void;
+  onShow: (id: string) => void;
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -78,29 +83,51 @@ export function PlanBoard({
     const day = anchor?.day ?? Number(rest);
     const others = stops.filter((s) => s.id !== active.id);
     const duration = stop ? minutesBetween(stop.startTime, stop.endTime) : 60;
-    const startTime = slotFor(trip, others, day, anchor ?? (kind as "start" | "end"), duration);
+    const suggestion = suggestions.find((s) => `place-${s.id}` === active.id);
+    const startTime = slotFor(trip, others, day, anchor ?? (kind as "start" | "end"), duration, stop ?? suggestion);
 
     if (stop) {
-      const endTime = new Date(startTime.getTime() + duration * 60000);
-      attempt(updateStopSchedule(trip.id, stop.id, { day, startTime, endTime }, trip.timeZone), "Couldn't move that stop. Try again.");
+      reschedule(stop, day, startTime, duration);
       return;
     }
-    const suggestion = suggestions.find((s) => `place-${s.id}` === active.id);
     if (suggestion) setEditing({ kind: "suggestion", suggestion, day, time: toHhMm(startTime) });
   }
 
-  function save(day: number, time: string) {
+  function reschedule(stop: TripStop, day: number, startTime: Date, minutes: number) {
+    const endTime = new Date(startTime.getTime() + minutes * 60000);
+    const same = day === stop.day && +startTime === +stop.startTime && +endTime === +stop.endTime;
+    if (same) return;
+    const { day: oldDay, startTime: oldStart, endTime: oldEnd } = stop;
+    attemptWithUndo(
+      updateStopSchedule(trip.id, stop.id, { day, startTime, endTime }, trip.timeZone),
+      `${stop.name}: ${days.length > 1 && day !== oldDay ? `day ${day}, ` : ""}${formatTime(startTime)} to ${formatTime(endTime)}`,
+      () => updateStopSchedule(trip.id, stop.id, { day: oldDay, startTime: oldStart, endTime: oldEnd }, trip.timeZone),
+      "Couldn't move that stop. Try again.",
+    );
+  }
+
+  function remove(stop: TripStop) {
+    setEditing(null);
+    attemptWithUndo(
+      setStopStatus(trip.id, stop.id, "rejected"),
+      `Removed ${stop.name}`,
+      () => setStopStatus(trip.id, stop.id, stop.status),
+      "Couldn't remove that stop. Try again.",
+    );
+  }
+
+  function save(day: number, time: string, minutes: number) {
     if (!editing) return;
     const startTime = atTime(trip, day, time);
     if (editing.kind === "stop") {
-      const { stop } = editing;
-      const endTime = new Date(startTime.getTime() + (stop.endTime.getTime() - stop.startTime.getTime()));
-      attempt(updateStopSchedule(trip.id, stop.id, { day, startTime, endTime }, trip.timeZone), "Couldn't move that stop. Try again.");
+      reschedule(editing.stop, day, startTime, minutes);
     } else {
       attempt(
         addSuggestionToDay(trip.id, editing.suggestion.id, day, uid, startTime, trip.timeZone),
         "Couldn't add that place. Try again.",
       );
+      const stopId = `stop-from-suggestion-${editing.suggestion.id}`;
+      announce(`Added ${editing.suggestion.name}`, { label: "Show", run: () => onShow(stopId) });
     }
     setEditing(null);
   }
@@ -130,13 +157,34 @@ export function PlanBoard({
         ))}
       </div>
 
+      {removedStops.length > 0 && (
+        <section aria-label="Removed stops" className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
+          <h2>Removed</h2>
+          {removedStops.map((stop) => (
+            <span key={stop.id} className="flex items-center rounded-full border border-border pl-3">
+              {stop.name}
+              <button
+                type="button"
+                aria-label={`Put ${stop.name} back`}
+                onClick={() => {
+                  attempt(setStopStatus(trip.id, stop.id, "proposed"), "Couldn't put that back. Try again.");
+                  announce(`${stop.name} is back in the plan`, { label: "Show", run: () => onShow(stop.id) });
+                }}
+                className="h-8 rounded-full px-3 font-semibold text-primary hover:bg-surface-hover"
+              >
+                Put back
+              </button>
+            </span>
+          ))}
+        </section>
+      )}
+
       <NearbyPlaces
         tripId={trip.id}
         suggestions={suggestions}
         onAdd={(suggestion) => {
-          // Offer the emptiest day first.
-          const day = [...days].sort((a, b) => stopsOnDay(stops, a).length - stopsOnDay(stops, b).length)[0];
-          setEditing({ kind: "suggestion", suggestion, day, time: toHhMm(slotFor(trip, stops, day, "end")) });
+          const { day, startTime } = bestSlot(trip, stops, suggestion);
+          setEditing({ kind: "suggestion", suggestion, day, time: toHhMm(startTime) });
         }}
       />
 
@@ -150,12 +198,15 @@ export function PlanBoard({
 
       {editing && (
         <ScheduleModal
-          title={editing.kind === "stop" ? `Move ${editing.stop.name}` : `Add ${editing.suggestion.name}`}
-          action={editing.kind === "stop" ? "Move stop" : "Add to plan"}
+          title={editing.kind === "stop" ? editing.stop.name : `Add ${editing.suggestion.name}`}
+          action={editing.kind === "stop" ? "Save" : "Add to plan"}
           trip={trip}
           days={days}
           initialDay={editing.day}
           initialTime={editing.time}
+          initialMinutes={editing.kind === "stop" ? minutesBetween(editing.stop.startTime, editing.stop.endTime) : undefined}
+          place={editing.kind === "suggestion" ? editing.suggestion : undefined}
+          onRemove={editing.kind === "stop" ? () => remove(editing.stop) : undefined}
           onCancel={() => setEditing(null)}
           onSave={save}
         />

@@ -131,3 +131,73 @@ describe("a real trip, start to finish", () => {
     expect(db.data("trips/t/stops/b")!.transportFromPrevious.mode).toBe("transit");
   });
 });
+
+describe("changing your mind on a real trip", () => {
+  const accept = async (rec: any, extra = {}) => {
+    const after = { ...rec, status: "accepted", ...extra };
+    db.seed(`trips/t/recommendations/${rec.id}`, after);
+    await run(onRecommendationAccepted, { params: { tripId: "t", recommendationId: rec.id }, data: { before: doc(rec), after: doc(after) } });
+    const id = `stop-from-${rec.id}`;
+    await run(checkNeighborConflicts, { params: { tripId: "t", stopId: id }, data: { before: doc(null), after: doc(db.data(`trips/t/stops/${id}`)) } });
+    return id;
+  };
+  const setStatus = async (id: string, status: string) => {
+    const before = db.data(`trips/t/stops/${id}`)!, after = { ...before, status };
+    db.seed(`trips/t/stops/${id}`, after);
+    await run(checkNeighborConflicts, { params: { tripId: "t", stopId: id }, data: { before: doc(before), after: doc(after) } });
+  };
+  const gap = async () => {
+    await saveStop("a", stop("a", at(12), at(12, 30)));
+    await saveStop("b", stop("b", at(16), at(17), { lat: 40.7146, lng: -73.9677 }));
+  };
+
+  it("adds the alternative that was picked", async () => {
+    await gap();
+    const rec = offer(), other = rec.recommendation.alternatives[0];
+    const id = await accept(rec, { chosenPlaceId: other.placeId });
+    expect(db.data(`trips/t/stops/${id}`)).toMatchObject({ placeId: other.placeId, name: other.name, lat: other.lat, lng: other.lng });
+    expect(all("conflicts").filter((c) => !c.resolved)).toEqual([]);
+  });
+
+  it("ignores a choice that was never offered", async () => {
+    await gap();
+    const rec = offer();
+    const id = await accept(rec, { chosenPlaceId: "made-up" });
+    expect(db.data(`trips/t/stops/${id}`)!.placeId).toBe(rec.recommendation.placeId);
+  });
+
+  it("clears the warning when a stop is removed and raises it again when it's put back", async () => {
+    await saveStop("a", stop("a", at(12), at(13)));
+    await saveStop("b", stop("b", at(13, 5), at(14), { lat: 40.7813, lng: -73.974 }));
+    const open = () => all("conflicts").filter((c) => !c.resolved);
+    expect(open()).toHaveLength(1);
+    await setStatus("b", "rejected");
+    expect(open()).toEqual([]);
+    await setStatus("b", "confirmed");
+    expect(open()).toHaveLength(1);
+  });
+
+  it("brings an offer back when its stop is put back, but never one that was skipped", async () => {
+    await gap();
+    const first = offer();
+    await setStatus("b", "rejected");
+    expect(offer()).toBeUndefined();
+    await setStatus("b", "confirmed");
+    expect(offer()?.id).toBe(first.id);
+
+    db.seed(`trips/t/recommendations/${first.id}`, { ...db.data(`trips/t/recommendations/${first.id}`), status: "dismissed" });
+    await setStatus("b", "rejected");
+    await setStatus("b", "confirmed");
+    expect(offer()).toBeUndefined();
+  });
+
+  it("never offers a place somebody removed", async () => {
+    await gap();
+    const rec = offer();
+    db.seed("trips/t/stops/gone", stop("gone", at(20), at(21), { placeId: rec.recommendation.placeId, status: "rejected" }));
+    await setStatus("b", "rejected");
+    await setStatus("b", "confirmed");
+    expect(offer()).toBeTruthy();
+    expect(offer().recommendation.placeId).not.toBe(rec.recommendation.placeId);
+  });
+});

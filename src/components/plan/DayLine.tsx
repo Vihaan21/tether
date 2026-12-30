@@ -3,7 +3,7 @@ import { Bike, Car, Footprints, Navigation, Pencil, Plus, Ship, Star, TrainFront
 import { Button } from "../ui/Button";
 import { acceptRecommendation, updateStopSchedule } from "../../lib/actions";
 import { dayDate, formatCurrency, formatDuration, formatShortDate, formatTime, formatWeekday } from "../../lib/format";
-import { attempt } from "../../lib/notify";
+import { announce, attempt, attemptWithUndo } from "../../lib/notify";
 import { dayColor, minutesBetween, MODE_LABEL } from "../../lib/plan";
 import type { TransportLeg, Trip, TripConflict, TripRecommendation, TripStop } from "../../types/trip";
 
@@ -109,7 +109,9 @@ function Station({
   const drag = useDraggable({ id: stop.id });
   const drop = useDroppable({ id: `after-${stop.id}`, disabled: drag.isDragging });
   const selected = stop.id === selectedStopId;
-  const reason = stop.fitReasons.find((r) => !/^\d(\.\d)?\/5 /.test(r)); // the rating is already shown
+  // The rating is already shown, and what somebody asked for says more than the detour does.
+  const reasons = stop.fitReasons.filter((r) => !/^\d(\.\d)?\/5 /.test(r));
+  const reason = reasons.find((r) => !r.startsWith("Adds about")) ?? reasons[0];
 
   return (
     <div
@@ -154,9 +156,9 @@ function Station({
         <button
           type="button"
           onClick={() => onEdit(stop)}
-          aria-label={`Change day or time for ${stop.name}`}
-          title="Change day or time"
-          className="absolute right-2 top-2 rounded-md p-1.5 text-text-muted hover:bg-surface-hover hover:text-text-primary"
+          aria-label={`Edit or remove ${stop.name}`}
+          title="Edit or remove"
+          className="absolute right-1 top-1 rounded-md p-2.5 text-text-muted hover:bg-surface-hover hover:text-text-primary"
         >
           <Pencil size={14} />
         </button>
@@ -192,12 +194,12 @@ function Track({
 
   function applyFix() {
     const move = shift * 60000;
-    attempt(
-      updateStopSchedule(trip.id, next.id, {
-        day: next.day,
-        startTime: new Date(next.startTime.getTime() + move),
-        endTime: new Date(next.endTime.getTime() + move),
-      }, trip.timeZone),
+    const { day, startTime, endTime } = next;
+    const later = new Date(startTime.getTime() + move);
+    attemptWithUndo(
+      updateStopSchedule(trip.id, next.id, { day, startTime: later, endTime: new Date(endTime.getTime() + move) }, trip.timeZone),
+      `${next.name} now starts at ${formatTime(later)}`,
+      () => updateStopSchedule(trip.id, next.id, { day, startTime, endTime }, trip.timeZone),
       "Couldn't move that stop. Try again.",
     );
   }
@@ -249,7 +251,10 @@ function Track({
         {recommendation && place?.name && (
           <button
             type="button"
-            onClick={() => attempt(acceptRecommendation(trip.id, recommendation.id), "Couldn't add that stop. Try again.")}
+            onClick={() => {
+              attempt(acceptRecommendation(trip.id, recommendation.id), "Couldn't add that stop. Try again.");
+              announce(`Added ${place.name}`);
+            }}
             className="flex w-fit items-center gap-2 rounded-xl border border-dashed border-primary/70 px-3 py-2 text-left text-sm font-semibold text-text-primary hover:bg-primary-soft"
           >
             <Plus size={15} className="text-primary" aria-hidden="true" />

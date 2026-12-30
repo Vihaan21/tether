@@ -56,8 +56,11 @@ export const onRecommendationAccepted = onDocumentUpdated(
     const existingStop = await stopRef.get();
     if (existingStop.exists) return; // already created — nothing to do
 
-    const rec = after.recommendation as Record<string, unknown> | undefined;
-    if (!rec) return;
+    const offer = after.recommendation as Record<string, unknown> | undefined;
+    if (!offer) return;
+    // They may have taken one of the alternatives instead.
+    const alternative = (offer.alternatives as Array<Record<string, unknown>> | undefined)?.find((a) => a.placeId === after.chosenPlaceId && a.lat != null);
+    const rec = alternative ?? offer;
 
     const relatedStopIds = (after.relatedStopIds as string[] | undefined) ?? [];
     if (relatedStopIds.length < 2) return;
@@ -144,7 +147,7 @@ export const onRecommendationAccepted = onDocumentUpdated(
         providerAttribution: typeof rec.providerAttribution === "string" ? rec.providerAttribution : null,
         providerUrl: typeof rec.providerUrl === "string" ? rec.providerUrl : null,
       },
-      fitReasons: (after.explanation as string[] | undefined) ?? [],
+      fitReasons: alternative ? ((alternative.reasons as string[] | undefined) ?? []) : ((after.explanation as string[] | undefined) ?? []).slice(1),
       status: "proposed",
       createdBy: "thirdFriend",
       planVersion: (after.planVersion as number | undefined) ?? 1,

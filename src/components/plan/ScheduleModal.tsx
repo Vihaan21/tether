@@ -1,10 +1,14 @@
 import { useState } from "react";
+import { Trash2 } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
-import { dayDate, formatShortDate, formatWeekday } from "../../lib/format";
-import type { Trip } from "../../types/trip";
+import { dayDate, formatDuration, formatShortDate, formatWeekday } from "../../lib/format";
+import { atTime, usuallyOpen } from "../../lib/plan";
+import type { Trip, TripSuggestion } from "../../types/trip";
 
-/** Pick a day and start time. Also the keyboard and small-screen route to everything dragging does. */
+const LENGTHS = [30, 45, 60, 75, 90, 120, 150, 180, 240];
+
+/** Pick a day, start time and length. Also the keyboard and small-screen route to everything dragging does. */
 export function ScheduleModal({
   title,
   action,
@@ -12,6 +16,9 @@ export function ScheduleModal({
   days,
   initialDay,
   initialTime,
+  initialMinutes,
+  place,
+  onRemove,
   onCancel,
   onSave,
 }: {
@@ -21,18 +28,26 @@ export function ScheduleModal({
   days: number[];
   initialDay: number;
   initialTime: string;
+  /** Leave out when the length is decided later. */
+  initialMinutes?: number;
+  /** A place being added, so the dialog can say when it's probably shut. */
+  place?: TripSuggestion;
+  onRemove?: () => void;
   onCancel: () => void;
-  onSave: (day: number, time: string) => void;
+  onSave: (day: number, time: string, minutes: number) => void;
 }) {
   const [day, setDay] = useState(initialDay);
   const [time, setTime] = useState(initialTime);
+  const [minutes, setMinutes] = useState(initialMinutes ?? 60);
+
+  const shut = place && time !== "" && !usuallyOpen(place, atTime(trip, day, time));
 
   return (
     <Modal open onClose={onCancel} title={title}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onSave(day, time);
+          onSave(day, time, minutes);
         }}
       >
         <div className="grid grid-cols-2 gap-3">
@@ -53,9 +68,30 @@ export function ScheduleModal({
             Start time
             <input type="time" required className="field mt-1" value={time} onChange={(e) => setTime(e.target.value)} />
           </label>
+          {initialMinutes !== undefined && (
+            <label className="col-span-2 text-sm text-text-secondary">
+              How long
+              <select className="field mt-1" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+                {[...new Set([...LENGTHS, initialMinutes])].sort((a, b) => a - b).map((m) => (
+                  <option key={m} value={m}>
+                    {formatDuration(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
-        <p className="mt-3 text-sm text-text-muted">Tether checks the travel time on both sides once you save.</p>
-        <div className="mt-5 flex justify-end gap-2">
+        <p role="status" className={`mt-3 text-sm ${shut ? "text-warning" : "text-text-muted"}`}>
+          {shut
+            ? "Places like this are usually closed then. Try another time, or check before you go."
+            : "Tether checks the travel time on both sides once you save."}
+        </p>
+        <div className="mt-5 flex items-center justify-end gap-2">
+          {onRemove && (
+            <Button variant="ghost" className="-ml-3 mr-auto" onClick={onRemove}>
+              <Trash2 size={15} aria-hidden="true" /> Remove
+            </Button>
+          )}
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>

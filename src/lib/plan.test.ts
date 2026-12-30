@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { likelyOpen } from "../../functions/src/services/analysis/placeFit";
+import { mockPlacesProvider } from "../../functions/src/services/places/mockPlacesProvider";
+import { estimateRoute } from "../../functions/src/services/routing/routeModel";
 import { buildDemoBundle } from "../../functions/src/seed/fixtures";
 import { buildCalendar } from "./calendar";
 import { formatDateRange, formatDuration, toDateInput } from "./format";
-import { slotFor, stopsOnDay, toHhMm, tripDayCount } from "./plan";
+import { bestSlot, slotFor, stopsOnDay, toHhMm, tripDayCount } from "./plan";
 import { parseTripCode } from "./tripId";
 import { fromWallClock, toWallClock } from "./wallClock";
 
@@ -24,6 +27,21 @@ describe("plan helpers", () => {
 
   it("starts an empty day late in the morning", () => {
     expect(toHhMm(slotFor(trip, [], 2, "end"))).toBe("11:00");
+  });
+
+  it("proposes times that are open, reachable and clear of other stops", async () => {
+    const places = await mockPlacesProvider.searchCandidates({ center: { lat: 40.7128, lng: -74.006 }, categories: [], radiusMeters: 7000, hardConstraints: [] });
+    expect(places.length).toBeGreaterThan(10);
+    for (const p of places) {
+      const { day, startTime } = bestSlot(trip, stops, { ...p, category: p.categories[0] });
+      const end = startTime.getTime() + 75 * 60000;
+      expect(likelyOpen(p, startTime, 60), `${p.name} at ${toHhMm(startTime)}`).toBe(true);
+      for (const s of stopsOnDay(stops, day)) {
+        const quickest = Math.min(...(["walk", "transit"] as const).map((mode) => estimateRoute({ origin: s, destination: p, mode }).durationMinutes));
+        const spare = s.startTime.getTime() >= end ? s.startTime.getTime() - end : startTime.getTime() - s.endTime.getTime();
+        expect(spare / 60000, `${p.name} next to ${s.name}`).toBeGreaterThanOrEqual(quickest + 10);
+      }
+    }
   });
 });
 

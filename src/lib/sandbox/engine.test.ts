@@ -158,3 +158,63 @@ describe("demo trip", () => {
     expect(nearby().map((x) => x.id)).not.toContain(pick.id);
   });
 });
+
+describe("changing your mind", () => {
+  const active = () => getState().recommendations.filter((r) => r.status === "active");
+  const settle = () => vi.advanceTimersByTimeAsync(1000);
+
+  it("removes a stop, stops warning about it, and puts it back as it was", async () => {
+    const before = stop("stop-dinner-dumbo");
+    const cost = getState().analysis!.budget.estimatedPerPerson;
+    engine.setStopStatus(before.id, "rejected");
+    await settle();
+    expect(getState().conflicts.every((c) => c.resolved)).toBe(true);
+    expect(getState().analysis!.budget.estimatedPerPerson).toBeLessThan(cost);
+
+    engine.setStopStatus(before.id, before.status);
+    await settle();
+    expect(stop(before.id)).toMatchObject({ status: before.status, startTime: before.startTime, endTime: before.endTime });
+    expect(getState().conflicts.filter((c) => !c.resolved)).toHaveLength(1);
+    expect(getState().analysis!.budget.estimatedPerPerson).toBe(cost);
+  });
+
+  it("never offers a place somebody removed", async () => {
+    engine.decideRecommendation(active()[0].id, "accepted");
+    await settle();
+    const added = getState().stops.at(-1)!;
+    engine.setStopStatus(added.id, "rejected");
+    await settle();
+    expect(active().map((r) => r.recommendation.placeId)).not.toContain(added.placeId);
+  });
+
+  it("adds the alternative that was picked, without breaking the schedule", async () => {
+    const offer = active()[0];
+    const other = (offer.recommendation.alternatives as Array<{ placeId: string; name: string }>)[0];
+    const broken = getState().conflicts.filter((c) => !c.resolved).length;
+    engine.decideRecommendation(offer.id, "accepted", other.placeId);
+    await settle();
+    expect(stop(`stop-from-${offer.id}`)).toMatchObject({ name: other.name, placeId: other.placeId });
+    expect(stop(`stop-from-${offer.id}`).lat).toEqual(expect.any(Number));
+    expect(getState().conflicts.filter((c) => !c.resolved)).toHaveLength(broken);
+  });
+
+  it("brings back a skipped offer, a hidden place and a demo that was started over", async () => {
+    const offer = active()[0];
+    engine.decideRecommendation(offer.id, "dismissed");
+    engine.restoreRecommendation(offer.id);
+    await settle();
+    expect(active().map((r) => r.id)).toContain(offer.id);
+
+    await engine.openRoom();
+    const place = getState().suggestions.find((x) => x.status === "active")!;
+    engine.dismissSuggestion(place.id);
+    engine.restoreSuggestion(place.id);
+    expect(getState().suggestions.find((x) => x.id === place.id)!.status).toBe("active");
+
+    engine.setStopStatus("stop-museum", "rejected");
+    const undo = resetSandbox();
+    expect(stop("stop-museum").status).not.toBe("rejected");
+    undo();
+    expect(stop("stop-museum").status).toBe("rejected");
+  });
+});

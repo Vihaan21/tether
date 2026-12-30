@@ -130,14 +130,19 @@ async function checkAndWriteConflict(tripId: string, prev: TripStop, next: TripS
   return { feasible: !classification, spareMinutes: classification ? 0 : availableGapMinutes - route.durationMinutes - config.defaultTransitionBufferMinutes, travelMinutes: route.durationMinutes };
 }
 
+/** A person accepted or skipped it, so leave it alone. One withdrawn because the plan changed can come back. */
+function decided(rec: FirebaseFirestore.DocumentData | undefined): boolean {
+  return rec?.status === "accepted" || (rec?.status === "dismissed" && !rec.withdrawn);
+}
+
 async function writePairRecommendation(tripId: string, recId: string, prev: TripStop, next: TripStop, recommendation: Omit<TripRecommendation, "id">): Promise<boolean> {
   const ref = db().collection(`trips/${tripId}/recommendations`).doc(recId);
   return db().runTransaction(async (tx) => {
     const [stopsSnap, existing] = await Promise.all([tx.get(db().collection(`trips/${tripId}/stops`)), tx.get(ref)]);
     const stops = stopsSnap.docs.map((d) => convertStop(d.data(), d.id));
     if (!currentPair(stops, prev, next) || stops.some((stop) => stop.status !== "rejected" && stop.placeId === recommendation.recommendation.placeId)) return false;
-    if (existing.exists && existing.data()?.status !== "active") return false;
-    tx.set(ref, { ...recommendation, createdAt: existing.data()?.createdAt ?? FieldValue.serverTimestamp() }, { merge: true });
+    if (decided(existing.data())) return false;
+    tx.set(ref, { ...recommendation, withdrawn: false, createdAt: existing.data()?.createdAt ?? FieldValue.serverTimestamp() }, { merge: true });
     return true;
   });
 }
@@ -148,7 +153,7 @@ async function dismissPairRecommendations(tripId: string, prev: TripStop, next: 
     if (!currentPair(stopsSnap.docs.map((d) => convertStop(d.data(), d.id)), prev, next)) return;
     for (const doc of recsSnap.docs) {
       const rec = doc.data();
-      if (rec.status === "active" && types.includes(rec.type) && rec.relatedStopIds?.includes(prev.id) && rec.relatedStopIds?.includes(next.id)) tx.update(doc.ref, { status: "dismissed" });
+      if (rec.status === "active" && types.includes(rec.type) && rec.relatedStopIds?.includes(prev.id) && rec.relatedStopIds?.includes(next.id)) tx.update(doc.ref, { status: "dismissed", withdrawn: true });
     }
   });
 }
@@ -159,6 +164,8 @@ type PlanContext = {
   timeZone: string;
   pace?: "relaxed" | "balanced" | "packed";
   stops: TripStop[];
+  /** Places people took out of the plan. Suggesting them again would be annoying. */
+  removedPlaceIds: string[];
   preferences: TripPreference[];
   budget: number | null;
 };
@@ -168,8 +175,7 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
   const recId = `rec-gapfill-${prev.id}-${next.id}`;
   const recRef = db().collection(`trips/${tripId}/recommendations`).doc(recId);
   const existing = await recRef.get();
-  // Never overwrite a user's decision.
-  if (existing.exists && ["accepted", "dismissed"].includes(existing.data()?.status)) return;
+  if (decided(existing.data())) return;
 
   const candidates = await scoreGapFillCandidates({
     prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime, category: kindOfStop(prev) },
@@ -177,7 +183,7 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
     spareMinutes,
     confirmedPreferences: ctx.preferences,
     budgetPerPerson: budgetLeftOnDay(ctx.budget, ctx.stops, prev.day),
-    excludePlaceIds: ctx.stops.map((s) => s.placeId),
+    excludePlaceIds: [...ctx.stops.map((s) => s.placeId), ...ctx.removedPlaceIds],
     dayMeals: mealTimes(ctx.stops, prev.day),
     timeZone: ctx.timeZone,
   });
@@ -212,6 +218,12 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
         placeId: a.placeId,
         name: a.name,
         category: a.category,
+        lat: a.lat,
+        lng: a.lng,
+        toMinutes: a.toMinutes,
+        fromMinutes: a.fromMinutes,
+        visitMinutes: a.visitMinutes,
+        reasons: a.reasons,
         costPerPerson: a.costPerPerson,
         detourMinutes: a.detourMinutes,
         rating: a.rating,
@@ -233,7 +245,7 @@ async function runGapFillForPair(ctx: PlanContext, prev: TripStop, next: TripSto
   };
 
   if (!(await writePairRecommendation(tripId, recId, prev, next, recommendation))) return;
-  if (existing.data()?.recommendation?.placeId === best.placeId) return; // same offer, already announced
+  if (existing.data()?.status === "active" && existing.data()?.recommendation?.placeId === best.placeId) return; // same offer, already announced
 
   await postAgentMessage(
     tripId,
@@ -281,8 +293,7 @@ async function runSunsetSuggestionForPair(ctx: PlanContext, prev: TripStop, dinn
   const recId = `rec-sunset-${dinner.id}`;
   const recRef = db().collection(`trips/${tripId}/recommendations`).doc(recId);
   const existing = await recRef.get();
-  // Never overwrite a user's decision.
-  if (existing.exists && existing.data()?.status !== "active") return false;
+  if (decided(existing.data())) return false;
 
   if (spareMinutes < config.minSunsetSpareMinutes) {
     await dismissPairRecommendations(tripId, prev, dinner, ["sunset"]);
@@ -303,7 +314,7 @@ async function runSunsetSuggestionForPair(ctx: PlanContext, prev: TripStop, dinn
     prev: { lat: prev.lat, lng: prev.lng, endTime: prev.endTime },
     dinner: { lat: dinner.lat, lng: dinner.lng, startTime: dinner.startTime },
     spareMinutes,
-    excludePlaceIds: ctx.stops.map((s) => s.placeId),
+    excludePlaceIds: [...ctx.stops.map((s) => s.placeId), ...ctx.removedPlaceIds],
     confirmedPreferences: ctx.preferences,
     budgetPerPerson: budgetLeftOnDay(ctx.budget, ctx.stops, prev.day),
   });
@@ -394,9 +405,11 @@ async function checkPairs(ctx: PlanContext, pairs: Array<[TripStop, TripStop]>):
   }
 }
 
-function planContext(tripId: string, trip: FirebaseFirestore.DocumentData, stops: TripStop[], preferences: TripPreference[]): PlanContext {
+function planContext(tripId: string, trip: FirebaseFirestore.DocumentData, everyStop: TripStop[], preferences: TripPreference[]): PlanContext {
+  const stops = everyStop.filter((s) => s.status !== "rejected");
   return {
     tripId, stops, preferences,
+    removedPlaceIds: everyStop.filter((s) => s.status === "rejected").map((s) => s.placeId),
     planVersion: trip.activePlanVersion ?? 1,
     timeZone: trip.timeZone ?? DEFAULT_TIME_ZONE,
     pace: trip.settings?.pace,
@@ -439,9 +452,8 @@ export const onPreferenceChanged = onDocumentWritten("trips/{tripId}/preferences
       if (JSON.stringify(options) !== JSON.stringify(poll.options)) await doc.ref.update({ options, recommendedOptionId });
     }
 
-    const stops = stopsSnap.docs.map((d) => convertStop(d.data(), d.id)).filter((s) => s.status !== "rejected");
-    const ctx = planContext(tripId, trip, stops, preferences);
-    await checkPairs(ctx, getAdjacentPairs(stops));
+    const ctx = planContext(tripId, trip, stopsSnap.docs.map((d) => convertStop(d.data(), d.id)), preferences);
+    await checkPairs(ctx, getAdjacentPairs(ctx.stops));
     await writeAnalysis(tripId);
     if (trip.destinationLat != null && trip.destinationLng != null) {
       await refreshSuggestions({ tripId, center: { lat: trip.destinationLat, lng: trip.destinationLng }, confirmedPreferences: preferences, budgetPerPerson: ctx.budget });
@@ -472,17 +484,18 @@ export const checkNeighborConflicts = onDocumentWritten(
       if (!trip) return;
 
       const beforeStop = beforeExists ? convertStop(beforeSnap!.data()!, stopId) : null;
-      const allStops = await db().runTransaction(async (tx) => {
+      const { allStops, everyStop } = await db().runTransaction(async (tx) => {
         const [stopsSnap, conflictsSnap, recsSnap] = await Promise.all([
           tx.get(db().collection(`trips/${tripId}/stops`)),
           tx.get(db().collection(`trips/${tripId}/conflicts`)),
           tx.get(db().collection(`trips/${tripId}/recommendations`)),
         ]);
-        const allStops = stopsSnap.docs.map((d) => convertStop(d.data(), d.id)).filter((s) => s.status !== "rejected");
+        const everyStop = stopsSnap.docs.map((d) => convertStop(d.data(), d.id));
+        const allStops = everyStop.filter((s) => s.status !== "rejected");
         const conflicts = conflictsSnap.docs.map((d) => ({ ...(d.data() as TripConflict), id: d.id }));
         const recs = recsSnap.docs.map((d) => ({ ...(d.data() as TripRecommendation), id: d.id }));
         for (const id of findStaleConflictIds(conflicts, allStops)) tx.update(db().collection(`trips/${tripId}/conflicts`).doc(id), { resolved: true, updatedAt: FieldValue.serverTimestamp() });
-        for (const id of findStaleRecommendationIds(recs, allStops)) tx.update(db().collection(`trips/${tripId}/recommendations`).doc(id), { status: "dismissed" });
+        for (const id of findStaleRecommendationIds(recs, allStops)) tx.update(db().collection(`trips/${tripId}/recommendations`).doc(id), { status: "dismissed", withdrawn: true });
         const arrivals = new Set(getAdjacentPairs(allStops).map(([, next]) => next.id));
         const affectedDays = new Set([beforeStop?.day, afterSnap?.data()?.day, allStops.find((s) => s.id === stopId)?.day]);
         for (const stop of allStops) {
@@ -491,11 +504,11 @@ export const checkNeighborConflicts = onDocumentWritten(
             stop.transportFromPrevious = null;
           }
         }
-        return allStops;
+        return { allStops, everyStop };
       });
       // Coalesce new-position checks, but retain bridges left on earlier days.
       const pairs = getAffectedPairs(allStops, beforeStop, stopId).filter(([a, b]) => !superseded || (a.id !== stopId && b.id !== stopId));
-      const ctx = planContext(tripId, trip, allStops, await loadPreferences(tripId));
+      const ctx = planContext(tripId, trip, everyStop, await loadPreferences(tripId));
       await checkPairs(ctx, pairs);
 
       await writeAnalysis(tripId);

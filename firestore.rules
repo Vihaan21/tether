@@ -108,11 +108,13 @@ service cloud.firestore {
         // Stops are only ever created server-side (onRecommendationAccepted
         // in generateGapFillRecommendation.ts) or via the seed script
         // (Admin SDK, bypasses rules) — no client action creates a stop
-        // directly. Members may only reschedule (drag) an existing stop,
-        // matching src/lib/actions.ts's updateStopSchedule exactly.
+        // directly. Members may reschedule an existing stop, or remove it and
+        // put it back (updateStopSchedule and setStopStatus in actions.ts).
         allow create: if false;
         allow update: if isTripMember(database, tripId) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["day", "startTime", "endTime", "updatedAt"]);
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["day", "startTime", "endTime", "status", "updatedAt"]) &&
+          (request.resource.data.status == resource.data.status ||
+            request.resource.data.status in ["proposed", "confirmed", "rejected"]);
         allow delete: if false;
       }
 
@@ -126,10 +128,10 @@ service cloud.firestore {
       match /recommendations/{recommendationId} {
         allow read: if isTripMember(database, tripId);
         // Recommendations are generated server-side. Members may only
-        // update the status field (accept/dismiss) of an existing one.
+        // accept, dismiss or restore one, and say which alternative they took.
         allow create, delete: if false;
         allow update: if isTripMember(database, tripId) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]);
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "chosenPlaceId"]);
       }
 
       // --- suggestions (server-populated "nearby things to do" browse

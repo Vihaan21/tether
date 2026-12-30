@@ -62,7 +62,9 @@ Some decisions behind it:
 - **Clients can't write what the server decides.** Conflicts, recommendations
   and Tether's own messages are written only by Cloud Functions, enforced in
   [`firestore.rules`](firestore.rules).
-- **One suggestion at a time.** At most two alternatives and one main action.
+- **One suggestion at a time.** At most two alternatives, one tap to take either, and one main action.
+- **Easy to change your mind.** Moving, removing, skipping, hiding and starting over all have Undo, and removed stops stay one click from coming back.
+- **No proposing what won't work.** A place you add starts at a time that is reachable and when it's likely open. If no such time is left, Tether says so.
 
 ```text
 React client ── Firestore listeners ──▶ trips/{id}/messages, stops, polls, …

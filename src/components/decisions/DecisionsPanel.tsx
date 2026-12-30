@@ -3,9 +3,9 @@ import { Avatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { HeardChip } from "../chat/ChatPanel";
 import { useTripPollVotes } from "../../hooks/useTripPollVotes";
-import { acceptRecommendation, dismissRecommendation, votePoll } from "../../lib/actions";
+import { acceptRecommendation, dismissRecommendation, restoreRecommendation, votePoll } from "../../lib/actions";
 import { formatCurrency, formatDuration } from "../../lib/format";
-import { attempt } from "../../lib/notify";
+import { announce, attempt, attemptWithUndo } from "../../lib/notify";
 import type {
   PreferenceCategory,
   TripConflict,
@@ -67,7 +67,7 @@ export function DecisionsPanel(props: Props) {
         {open.map((poll) => (
           <Poll key={poll.id} {...props} poll={poll} />
         ))}
-        {suggestion && <Suggestion key={suggestion.id} tripId={tripId} rec={suggestion} />}
+        {suggestion && <Suggestion key={suggestion.id} tripId={tripId} rec={suggestion} onShowStop={onShowStop} />}
         {settled.map((poll) => (
           <Poll key={poll.id} {...props} poll={poll} />
         ))}
@@ -152,16 +152,20 @@ function Poll({ tripId, uid, memberIds, names, poll }: Props & { poll: TripPoll 
   );
 }
 
-function Suggestion({ tripId, rec }: { tripId: string; rec: TripRecommendation }) {
+function Suggestion({ tripId, rec, onShowStop }: { tripId: string; rec: TripRecommendation; onShowStop: (id: string) => void }) {
   const place = rec.recommendation as {
     name?: string;
     costPerPerson?: number | null;
     rating?: number | null;
     reviewCount?: number | null;
     detourMinutes?: number | null;
-    alternatives?: Array<{ placeId: string; name: string }>;
+    alternatives?: Array<{ placeId: string; name: string; costPerPerson?: number | null; rating?: number | null; lat?: number }>;
   };
-  const others = (place.alternatives ?? []).slice(0, 2);
+  const others = (place.alternatives ?? []).filter((o) => o.lat != null).slice(0, 2);
+  function accept(name = "the stop", chosenPlaceId?: string) {
+    attempt(acceptRecommendation(tripId, rec.id, chosenPlaceId), "Couldn't add that stop. Try again.");
+    announce(`Added ${name}`, { label: "Show", run: () => onShowStop(`stop-from-${rec.id}`) });
+  }
   // The rating line repeats what the row above already shows.
   const reasons = rec.explanation.filter((line) => !/^\d(\.\d)?\/5 /.test(line));
   return (
@@ -180,19 +184,39 @@ function Suggestion({ tripId, rec }: { tripId: string; rec: TripRecommendation }
       </p>
       <p className="mt-2 text-[15px] text-text-secondary">{reasons.map((r) => r.replace(/\.$/, "")).join(". ")}.</p>
       <div className="mt-3 flex gap-2">
-        <Button size="sm" onClick={() => attempt(acceptRecommendation(tripId, rec.id), "Couldn't add that stop. Try again.")}>
+        <Button size="sm" onClick={() => accept(place.name)}>
           Add to plan
         </Button>
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => attempt(dismissRecommendation(tripId, rec.id), "Couldn't skip that. Try again.")}
+          onClick={() => attemptWithUndo(dismissRecommendation(tripId, rec.id), `Skipped ${place.name}`, () => restoreRecommendation(tripId, rec.id), "Couldn't skip that. Try again.")}
         >
           Skip
         </Button>
       </div>
       {others.length > 0 && (
-        <p className="mt-2.5 text-sm text-text-muted">Also looked at {others.map((o) => o.name).join(" and ")}.</p>
+        <div className="mt-3">
+          <p className="text-sm text-text-muted">Or go here instead</p>
+          <ul className="mt-1.5 flex flex-col gap-1.5">
+            {others.map((o) => (
+              <li key={o.placeId}>
+                <button
+                  type="button"
+                  onClick={() => accept(o.name, o.placeId)}
+                  aria-label={`Add ${o.name} instead`}
+                  className="flex w-full items-center gap-3 rounded-xl border border-border px-3 py-2 text-left hover:border-text-muted/60 hover:bg-surface-hover"
+                >
+                  <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{o.name}</span>
+                  <span className="shrink-0 text-sm tabular-nums text-text-secondary">
+                    {o.rating != null && `${o.rating.toFixed(1)}, `}
+                    {formatCurrency(o.costPerPerson)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </article>
   );

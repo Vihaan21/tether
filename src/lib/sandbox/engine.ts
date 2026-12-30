@@ -67,6 +67,21 @@ import type {
 import { getSandboxUid, getState, mutate, onCreate, type SandboxState } from "./store";
 
 const BUFFER_MINUTES = 10;
+
+type OfferedPlace = {
+  placeId: string;
+  name: string;
+  category: string;
+  lat: number;
+  lng: number;
+  costPerPerson: number | null;
+  rating: number | null;
+  reviewCount: number | null;
+  toMinutes: number;
+  fromMinutes: number;
+  visitMinutes: number;
+  reasons?: string[];
+};
 const MINUTE = 60000;
 
 const routing: RoutingProvider = { getTravelTime: async (req) => estimateRoute(req) };
@@ -136,7 +151,7 @@ function checkPlan(s: SandboxState, announce: boolean): void {
   const staleConflicts = new Set(findStaleConflictIds(s.conflicts, s.stops));
   for (const c of s.conflicts) if (staleConflicts.has(c.id)) c.resolved = true;
   const staleRecs = new Set(findStaleRecommendationIds(s.recommendations, s.stops));
-  for (const r of s.recommendations) if (staleRecs.has(r.id)) r.status = "dismissed";
+  s.recommendations = s.recommendations.filter((r) => !staleRecs.has(r.id));
 
   for (const [prev, next] of pairs) {
     const target = s.stops.find((x) => x.id === next.id)!;
@@ -561,7 +576,30 @@ function addStop(
   });
 }
 
-export function decideRecommendation(id: string, status: "accepted" | "dismissed"): void {
+export function setStopStatus(stopId: string, status: TripStop["status"]): void {
+  mutate((s) => {
+    const stop = s.stops.find((x) => x.id === stopId);
+    if (stop) Object.assign(stop, { status, updatedAt: new Date() });
+  });
+  void replan();
+}
+
+export function restoreRecommendation(id: string): void {
+  mutate((s) => {
+    const rec = s.recommendations.find((r) => r.id === id);
+    if (rec) rec.status = "active";
+  });
+  void replan(); // the gap may have changed since
+}
+
+export function restoreSuggestion(id: string): void {
+  mutate((s) => {
+    const item = s.suggestions.find((x) => x.id === id);
+    if (item) item.status = "active";
+  });
+}
+
+export function decideRecommendation(id: string, status: "accepted" | "dismissed", chosenPlaceId?: string): void {
   mutate((s) => {
     const rec = s.recommendations.find((r) => r.id === id);
     if (!rec || rec.status !== "active") return;
@@ -571,19 +609,8 @@ export function decideRecommendation(id: string, status: "accepted" | "dismissed
     const prev = s.stops.find((x) => x.id === rec.relatedStopIds[0]);
     const next = s.stops.find((x) => x.id === rec.relatedStopIds[1]);
     if (!prev || !next) return;
-    const place = rec.recommendation as {
-      placeId: string;
-      name: string;
-      category: string;
-      lat: number;
-      lng: number;
-      costPerPerson: number | null;
-      rating: number | null;
-      reviewCount: number | null;
-      toMinutes: number;
-      fromMinutes: number;
-      visitMinutes: number;
-    };
+    const offer = rec.recommendation as OfferedPlace & { alternatives?: OfferedPlace[] };
+    const place = offer.alternatives?.find((a) => a.placeId === chosenPlaceId) ?? offer;
     addStop(s, {
       id: `stop-from-${id}`,
       placeId: place.placeId,
@@ -597,7 +624,7 @@ export function decideRecommendation(id: string, status: "accepted" | "dismissed
       rating: place.rating,
       reviewCount: place.reviewCount,
       score: 85,
-      reasons: rec.explanation.slice(1),
+      reasons: place === offer ? rec.explanation.slice(1) : place.reasons ?? [],
       createdBy: "thirdFriend",
     });
     // The onward hop starts somewhere new: walk it if it's now close.
