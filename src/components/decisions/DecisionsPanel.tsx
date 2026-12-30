@@ -218,10 +218,10 @@ function Suggestion({ tripId, rec, onShowStop }: { tripId: string; rec: TripReco
                 <button
                   type="button"
                   onClick={() => accept(o.name, o.placeId)}
-                  aria-label={`Add ${o.name} instead`}
+                  title={`Add ${o.name} instead`}
                   className="flex w-full items-center gap-3 rounded-xl border border-border px-3 py-2 text-left hover:border-text-muted/60 hover:bg-surface-hover"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{o.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{o.name}</span>{" "}
                   <span className="shrink-0 text-sm tabular-nums text-text-secondary">
                     {o.rating != null && `${o.rating.toFixed(1)}, `}
                     {formatCurrency(o.costPerPerson)}

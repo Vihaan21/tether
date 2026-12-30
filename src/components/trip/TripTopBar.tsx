@@ -97,16 +97,18 @@ function Budget({ analysis, onEdit }: { analysis: TripAnalysis | null; onEdit: (
   const { estimatedPerPerson, targetPerPerson, status, correctionSuggestion } = analysis.budget;
   const [tone, label] = STATUS[status];
   const ratio = targetPerPerson ? Math.min(1, estimatedPerPerson / targetPerPerson) : 0;
+  const spent = `${estimatedPerPerson < 0.5 ? "$0" : formatCurrency(Math.round(estimatedPerPerson))} each`;
+  const limit = targetPerPerson ? `of ${formatCurrency(targetPerPerson)}` : "Set a budget";
   return (
-    <button type="button" onClick={onEdit} aria-label="Change the budget" className="hidden w-52 rounded-md text-left md:block" title={correctionSuggestion ?? "Change the budget"}>
+    <button type="button" onClick={onEdit} aria-label={targetPerPerson ? `${spent} ${limit}. ${label}. Change the budget` : `${spent} ${limit}`} className="hidden w-52 rounded-md text-left md:block" title={correctionSuggestion ?? "Change the budget"}>
       <span className="flex justify-between gap-2 text-sm tabular-nums">
-        <span className="font-bold">{estimatedPerPerson < 0.5 ? "$0" : formatCurrency(Math.round(estimatedPerPerson))} each</span>
+        <span className="font-bold">{spent}</span>{" "}
         <span className="text-text-secondary">
-          {targetPerPerson ? `of ${formatCurrency(targetPerPerson)}` : <span className="font-semibold text-primary">Set a budget</span>}
+          {targetPerPerson ? limit : <span className="font-semibold text-primary">{limit}</span>}
         </span>
       </span>
       {targetPerPerson ? (
-        <span role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={targetPerPerson} aria-valuenow={Math.round(estimatedPerPerson)} className="mt-1 block h-1.5 overflow-hidden rounded-full bg-border">
+        <span aria-hidden="true" className="mt-1 block h-1.5 overflow-hidden rounded-full bg-border">
           <span className={`block h-full rounded-full transition-[width] duration-300 ${tone}`} style={{ width: `${ratio * 100}%` }} />
         </span>
       ) : null}

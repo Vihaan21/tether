@@ -79,9 +79,21 @@ const PER_RIDE_CAP = /\b(?:no more than|under|max|at most|up to)\s*\$\s?(\d{1,4}
 /** Things people can't have. We can't check menus, so these become a reminder on food stops. */
 const CANT_HAVE = /\b(?:allerg(?:ic|y) to|intolerant to|can(?:'|’)?t (?:do|have|eat)) (?:any )?(shellfish|dairy|lactose|(?:pea|tree )?nuts?|eggs?|soy|fish|sesame|gluten|wheat)\b/i;
 
-function budgetIn(message: string): Intent | null {
+/** "$300 for the whole weekend", "$1,200 total": one person's budget for the trip. */
+const WHOLE_TRIP = /\b(?:for|on|over) (?:the|this|our|my) (?:whole |entire |full )?(?:trip|weekend|week|vacation|holiday)\b|\b(?:in )?total\b|\baltogether\b|\ball[- ]in\b/i;
+/** Something with its own price, or money shared by the group, isn't what one person can spend. */
+const NOT_MINE = /\b(?:tickets?|passes|pass|rides?|uber|taxi|rental|car|hotel|room|night|flights?|airbnb|dinner|lunch|breakfast|meal|museum|entry|costs?|paid|was|were|between us|split|(?:for|of) (?:all|both|the (?:two|three|four|five|six)) of us|as a group)\b/i;
+const DOLLARS = /\$\s?(\d[\d,]*)/;
+
+function budgetIn(message: string, tripDays?: number): Intent | null {
   for (const clause of message.split(/[;!?\n]+|\.(?!\d)|,(?!\d{3})/)) {
-    const match = clause.match(PER_DAY) ?? (ONE_THING.test(clause) ? null : clause.match(CAPPED));
+    const daily = clause.match(PER_DAY);
+    const total = !daily && tripDays && WHOLE_TRIP.test(clause) && !NOT_MINE.test(clause) ? clause.match(DOLLARS) : null;
+    const perDay = total ? Math.floor(Number(total[1].replace(/,/g, "")) / tripDays!) : 0;
+    if (total && perDay >= 10) {
+      return { category: "budget", value: perDay, label: `~$${perDay}/day per person`, sentiment: "require", confidence: 0.8, sourceQuote: clause.trim() };
+    }
+    const match = daily ?? (ONE_THING.test(clause) ? null : clause.match(CAPPED));
     const amount = match ? Number(match[1].replace(/,/g, "")) : 0;
     if (match && amount >= 10) {
       return { category: "budget", value: amount, label: `~$${amount}/day per person`, sentiment: "require", confidence: 0.95, sourceQuote: match[0].trim() };
@@ -91,7 +103,7 @@ function budgetIn(message: string): Intent | null {
 }
 
 export class MockLlmProvider implements LlmProvider {
-  async extractPreferences(input: { message: string; existingPreferences?: unknown[] }): Promise<ExtractedIntent> {
+  async extractPreferences(input: { message: string; existingPreferences?: unknown[]; tripDays?: number }): Promise<ExtractedIntent> {
     const message = input.message;
     const intents = new Map<string, Intent>();
     const add = (intent: Intent) => {
@@ -111,7 +123,7 @@ export class MockLlmProvider implements LlmProvider {
       const what = cantHave[1].toLowerCase();
       add({ category: "constraint", value: `no_${what.replace(" ", "_")}`, label: `No ${what}`, sentiment: "require", confidence: 0.9, sourceQuote: cantHave[0] });
     }
-    const budget = budgetIn(message);
+    const budget = budgetIn(message, input.tripDays);
     if (budget) add(budget);
 
     // "Is anyone vegetarian?" asks, it doesn't tell.

@@ -391,7 +391,7 @@ export async function sendChatMessage(input: { uid: string; name: string; text: 
 
 async function hear(messageId: string, text: string): Promise<void> {
   const [{ intents }] = await Promise.all([
-    mockLlmProvider.extractPreferences({ message: text, existingPreferences: [] }),
+    mockLlmProvider.extractPreferences({ message: text, existingPreferences: [], tripDays: tripDayCount(getState().trip) }),
     wait(700),
   ]);
   mutate((s) => {

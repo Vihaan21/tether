@@ -54,6 +54,11 @@ describe("a real trip, start to finish", () => {
     expect(all("preferences").every((p) => p.status === "suggested")).toBe(true);
   });
 
+  it("splits a budget for the whole trip over its days", async () => {
+    await say("m1", "I've got about $300 for the whole weekend");
+    expect(all("preferences").map((p) => [p.category, p.value, p.status])).toEqual([["budget", 150, "suggested"]]);
+  });
+
   it("doesn't read chat when listening is off", async () => {
     db.data("trips/t")!.settings.privacyMode = "manual_only";
     await say("m1", "Vegan only");

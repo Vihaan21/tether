@@ -136,7 +136,6 @@ function Station({
         <div
           {...drag.listeners}
           {...drag.attributes}
-          aria-label={`${stop.name}, ${formatTime(stop.startTime)}. Press space to pick up and move.`}
           onClick={() => onSelect(stop.id)}
           className="cursor-grab touch-manipulation rounded-xl px-3.5 py-2.5 active:cursor-grabbing"
         >

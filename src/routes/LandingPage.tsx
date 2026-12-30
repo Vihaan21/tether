@@ -97,7 +97,7 @@ function TryListening() {
 
   useEffect(() => {
     let current = true;
-    void mockLlmProvider.extractPreferences({ message: text, existingPreferences: [] }).then((r) => {
+    void mockLlmProvider.extractPreferences({ message: text, existingPreferences: [], tripDays: 2 }).then((r) => {
       if (current) setHeard(r.intents.map((i) => i.label));
     });
     return () => {

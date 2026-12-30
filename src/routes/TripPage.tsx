@@ -150,7 +150,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
         />
       )}
 
-      <div className="grid min-h-0 flex-1 room:grid-cols-[340px_minmax(0,1fr)_340px]">
+      <main className="grid min-h-0 flex-1 room:grid-cols-[340px_minmax(0,1fr)_340px]">
         <div className={`no-print min-h-0 border-border room:block room:border-r ${view === "chat" ? "" : "hidden"}`}>
           <ChatPanel
             trip={trip}
@@ -164,7 +164,8 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
           />
         </div>
 
-        <main
+        <section
+          aria-label={view === "itinerary" ? "Final itinerary" : "Plan"}
           className={`print-sheet min-h-0 min-w-0 flex-col overflow-y-auto room:flex ${
             view === "plan" || view === "itinerary" ? "flex" : "hidden"
           }`}
@@ -217,7 +218,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
               />
             </div>
           )}
-        </main>
+        </section>
 
         <div className={`no-print min-h-0 border-border room:block room:border-l ${view === "decisions" ? "" : "hidden"}`}>
           <DecisionsPanel
@@ -235,7 +236,7 @@ function TripRoom({ tripId, uid, name, onSignOut }: { tripId: string; uid: strin
             analysis={analysis}
           />
         </div>
-      </div>
+      </main>
 
       <nav aria-label="Trip sections" className="no-print grid shrink-0 grid-cols-4 border-t border-border bg-surface room:hidden">
         {VIEWS.map(([id, label]) => (

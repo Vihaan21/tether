@@ -63,6 +63,21 @@ describe("understands no", () => {
   ])("%s", async (message, expected) => expect(await hear(message)).toEqual(expected));
 });
 
+describe("a budget for the whole trip", () => {
+  const over = async (message: string, tripDays = 3) => (await mockLlmProvider.extractPreferences({ message, tripDays })).intents.filter((i) => i.category === "budget").map((i) => i.value);
+  it.each([
+    ["I've got about $300 for the whole weekend", [100]],
+    ["Max $1,200 total", [400]],
+    ["I can spend $450 on this trip", [150]],
+    ["$100 a day, so $300 total", [100]],
+    ["The hotel is $600 for the weekend", []],
+    ["flights were $300 total", []],
+    ["we have $900 total between us", []],
+    ["$1200 for the trip for the four of us", []],
+    ["parking is $20 total", []],
+  ])("%s", async (message, expected) => expect(await over(message)).toEqual(expected));
+});
+
 describe("does not make things up", () => {
   it.each(["ok sounds good", "is anyone vegetarian?", "meet at the coffee shop at 9", "can we keep dinner under $40", "I've got about $300 for the whole weekend", "parking will be a nightmare", "The museum ticket is $30", "Dinner was $45 each last time", "Where should we park the car?", "I'll book the hotel, $200 a night", "early mornings are fine now"])(
     "%s", async (message) => {

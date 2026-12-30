@@ -42,7 +42,7 @@ Use these exact values so the planner can act on them:
 interest: ${INTEREST_VALUES.join(", ")}.
 transport: ferry, uber, rental_car, transit, bike, or avoid_ plus one of those.
 constraint: no_early_mornings, limited_walking, no_nightlife, vegetarian, vegan, gluten_free, halal, kosher, max_ride_cost_N, no_ plus a food they can't have (no_shellfish, no_nuts, no_dairy), or avoid_ plus an interest value for things they rule out.
-budget: a number, the most one person wants to spend per day. Prices of single things are not budgets.
+budget: a number, the most one person wants to spend per day. Divide a budget for the whole trip by the trip length, rounding down. Prices of single things are not budgets.
 Treat ambiguous statements as uncertain. Use a concise clarification question only when it would materially improve the itinerary.`;
 
 const COMMENTARY_SYSTEM_PROMPT = `You are Tether, a warm, concise, slightly witty travel-planning friend.
@@ -109,6 +109,7 @@ export class GrokLlmProvider implements LlmProvider {
   async extractPreferences(input: {
     message: string;
     existingPreferences: TripPreference[];
+    tripDays?: number;
   }): Promise<ExtractedIntent> {
     if (!config.grokApiKey) {
       throw new Error("GrokLlmProvider: GROK_API_KEY is not configured");
@@ -120,7 +121,7 @@ export class GrokLlmProvider implements LlmProvider {
         { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
         {
           role: "user",
-          content: `Existing preferences: ${summarizeExistingPreferences(input.existingPreferences)}\n\nNew message: ${input.message}`,
+          content: `Existing preferences: ${summarizeExistingPreferences(input.existingPreferences)}${input.tripDays ? `\nTrip length: ${input.tripDays} days` : ""}\n\nNew message: ${input.message}`,
         },
       ],
       response_format: { type: "json_schema", json_schema: EXTRACTION_JSON_SCHEMA },

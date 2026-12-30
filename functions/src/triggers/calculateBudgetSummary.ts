@@ -23,6 +23,7 @@ import {
   computePreferenceSummary,
   computeUnresolvedDecisionCount,
 } from "../services/analysis/tripAnalysisCompute";
+import { tripLength } from "../utils/dateTime";
 import { dailyBudget } from "../services/analysis/placeFit";
 import type { TripConflict, TripMessage, TripPoll, TripPreference, TripStop } from "../types/tripTypes";
 
@@ -65,10 +66,7 @@ export async function writeAnalysis(tripId: string): Promise<void> {
 
   const members: string[] = Array.isArray(trip.members) ? trip.members : [];
   const memberCount = Math.max(members.length, 1);
-  const dayMs = 24 * 60 * 60 * 1000;
-  const start = toJsDate(trip.startDate);
-  const end = toJsDate(trip.endDate);
-  const dayCount = start && end ? Math.max(1, Math.round((end.getTime() - start.getTime()) / dayMs) + 1) : 1;
+  const dayCount = tripLength(trip) ?? 1;
 
   await db()
     .collection(`trips/${tripId}/analysis`)

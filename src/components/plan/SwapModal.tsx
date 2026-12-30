@@ -39,7 +39,7 @@ export function SwapModal({ tripId, stop, late, onClose }: { tripId: string; sto
     <Modal open onClose={onClose} title={`Instead of ${stop.name}`}>
       <p className="-mt-2 text-[15px] text-text-secondary">
         {formatTime(stop.startTime)} to {formatTime(stop.endTime)}.{" "}
-        {late ? "The timing around this stop doesn't work yet, and none of these makes it worse." : "These fit without moving anything else."}
+        {options?.length ? (late ? "The timing around this stop doesn't work yet, and none of these makes it worse." : "These fit without moving anything else.") : null}
       </p>
       <div className="mt-4">
         {error ? (

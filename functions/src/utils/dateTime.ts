@@ -12,6 +12,15 @@ export function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60000);
 }
 
+const asDate = (value: unknown): Date | undefined =>
+  value instanceof Date ? value : (value as { toDate?: () => Date } | null)?.toDate?.();
+
+/** Days in a trip, counting both ends. Undefined when the trip has no dates. */
+export function tripLength(trip: { startDate?: unknown; endDate?: unknown }): number | undefined {
+  const [start, end] = [asDate(trip.startDate), asDate(trip.endDate)];
+  return start && end ? Math.max(1, Math.round(minutesBetween(start, end) / 1440) + 1) : undefined;
+}
+
 export const DEFAULT_TIME_ZONE = "America/New_York";
 
 export function isValidTimeZone(value: string): boolean {

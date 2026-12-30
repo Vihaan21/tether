@@ -9,6 +9,7 @@ import {
   rectIntersection,
   useSensor,
   useSensors,
+  type Announcements,
   type CollisionDetection,
   type DragEndEvent,
 } from "@dnd-kit/core";
@@ -78,6 +79,20 @@ export function PlanBoard({
     stops.find((s) => s.id === draggingId)?.name ??
     suggestions.find((s) => `place-${s.id}` === draggingId)?.name;
 
+  // What screen readers hear. The library's own messages read out ids.
+  const nameOf = (id: string | number) => stops.find((s) => s.id === id)?.name ?? suggestions.find((s) => `place-${s.id}` === id)?.name ?? "Place";
+  const placeOf = (id: string | number) => {
+    const [, kind, rest] = /^(start|end|after)-(.+)$/.exec(String(id)) ?? [];
+    if (kind === "after") return `after ${nameOf(rest)}`;
+    return kind ? `at the ${kind} of ${formatWeekday(dayDate(trip.startDate, Number(rest)))}` : "here";
+  };
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${nameOf(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${nameOf(active.id)} would go ${placeOf(over.id)}.` : `${nameOf(active.id)} isn't over a spot in the plan.`),
+    onDragEnd: ({ active, over }) => (over ? `Dropped ${nameOf(active.id)} ${placeOf(over.id)}.` : `${nameOf(active.id)} stayed where it was.`),
+    onDragCancel: ({ active }) => `${nameOf(active.id)} stayed where it was.`,
+  };
+
   function onDragEnd({ active, over }: DragEndEvent) {
     setDraggingId(null);
     if (!over) return;
@@ -142,6 +157,10 @@ export function PlanBoard({
     <DndContext
       sensors={sensors}
       collisionDetection={collide}
+      accessibility={{
+        announcements,
+        screenReaderInstructions: { draggable: "Press space to pick this up, the arrow keys to move it, and space again to drop it. Escape cancels. The Edit button next to it changes the time without dragging." },
+      }}
       onDragStart={(e) => setDraggingId(String(e.active.id))}
       onDragCancel={() => setDraggingId(null)}
       onDragEnd={onDragEnd}

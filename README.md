@@ -16,13 +16,21 @@ npm run dev
 Open <http://localhost:5173> and choose **Open the live demo**. It needs no
 account, API key or backend.
 
-Four things to try in the demo:
+Five things to try in the demo:
 
 1. **Fix the connection.** Dinner is 22 minutes from the museum and the plan
    leaves 10, so the line is broken. One click repairs it.
 2. **Vote on the ride.** The group is split between a ferry and an Uber.
 3. **Fill the gap.** Sunday has a free afternoon. Tether suggests one place.
 4. **Say what you want.** Type a message and see which preferences it hears.
+5. **Draft a new plan.** Tether plans every empty day from what the group
+   confirmed, and offers up to two other versions, such as cheaper or closer
+   together, with what each one gives up.
+
+Then open any stop with the pencil to change its time or swap it for something
+else that fits. Click the budget to lower it, and Tether finds the swap that
+saves the most. **Final itinerary** copies as text, exports to a calendar and
+prints.
 
 "Join as Sam" opens a second tab as another traveler, and the two stay in sync.
 The demo runs in your browser on sample data, and the other travelers are
@@ -35,6 +43,8 @@ scripted. Trips you create with an account use Firebase and sync between people.
 | Listen | A message becomes structured preferences that someone confirms or removes | [`services/llm`](functions/src/services/llm) |
 | Check | Every pair of neighboring stops is tested for travel time plus a 10-minute buffer | [`conflictAnalysis.ts`](functions/src/services/analysis/conflictAnalysis.ts) |
 | Fill | Places near a long gap are filtered by hard constraints, then scored on fit, quality and detour | [`gapFillScoring.ts`](functions/src/services/analysis/gapFillScoring.ts) |
+| Draft | A search over each empty day keeps the plans that best cover what people asked for, with two meals and no broken rules | [`draftPlan.ts`](functions/src/services/analysis/draftPlan.ts) |
+| Swap | Places that are open, allowed and reachable in the same slot, so nothing else moves | [`swapStop.ts`](functions/src/services/analysis/swapStop.ts) |
 | Decide | A poll opens only when members want different things, with one recommended option | [`transportPoll.ts`](functions/src/services/analysis/transportPoll.ts) |
 
 ### What makes a suggestion good
@@ -49,6 +59,8 @@ preference re-checks every open suggestion.
 [`recommendations.test.ts`](functions/test/recommendations.test.ts) describes
 groups and checks who gets what. [`extraction.test.ts`](functions/test/extraction.test.ts)
 covers what Tether should and shouldn't hear.
+[`draftPlan.test.ts`](functions/test/draftPlan.test.ts) drafts trips for 120 random
+groups in four cities and checks every stop against every rule.
 
 Some decisions behind it:
 
@@ -63,7 +75,7 @@ Some decisions behind it:
   and Tether's own messages are written only by Cloud Functions, enforced in
   [`firestore.rules`](firestore.rules).
 - **One suggestion at a time.** At most two alternatives, one tap to take either, and one main action.
-- **Easy to change your mind.** Moving, removing, skipping, hiding and starting over all have Undo, and removed stops stay one click from coming back.
+- **Easy to change your mind.** Drafting, swapping, moving, removing, skipping, hiding and starting over all have Undo, and removed stops stay one click from coming back.
 - **No proposing what won't work.** A place you add starts at a time that is reachable and when it's likely open. If no such time is left, Tether says so.
 
 ```text

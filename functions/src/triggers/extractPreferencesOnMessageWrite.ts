@@ -8,6 +8,7 @@ import { logger } from "firebase-functions/v2";
 import { FieldValue } from "firebase-admin/firestore";
 import { config } from "../config";
 import { db, postAgentMessage } from "../utils/firestoreHelpers";
+import { tripLength } from "../utils/dateTime";
 import { extractedIntentSchema } from "../utils/validation";
 import { preferencesHeardMessage } from "../services/commentary/thirdFriendMessages";
 import { withOptionalGrokCommentary } from "../services/commentary/grokCommentary";
@@ -61,6 +62,7 @@ export const extractPreferencesOnMessageWrite = onDocumentCreated(
       const raw = await extractWithFallback({
         message: message.text,
         existingPreferences: existingPrefsSnap?.docs.map((d) => ({ ...(d.data() as TripPreference), id: d.id })) ?? [],
+        tripDays: tripLength(trip),
       });
 
       const parsed = extractedIntentSchema.safeParse(raw);

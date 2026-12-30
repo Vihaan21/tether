@@ -1284,3 +1284,22 @@ Works the same in the demo and on real trips.
 - "Add" on a nearby place picks a day and time with room, travel time and
   likely opening hours (`bestSlot` in `src/lib/plan.ts`).
 - Chat shows example messages until someone writes their first one.
+
+## Planning pass (Dec 29, 2026)
+
+- **Drafting.** `draftTrip` proposes, applies and undoes a plan for the empty
+  days. The server saves what it proposed, so applying writes exactly what was
+  shown. One stop per draft triggers the re-check, not all of them.
+- **Swapping.** `swapStop` offers up to three places for a stop's slot. The
+  client sends only a place id and the server looks it up and checks it again.
+  `swappedFrom` keeps the old place for Undo.
+- **Budget.** Over budget is now an item in Decisions, with the one swap that
+  helps most. "$300 for the whole weekend" is divided by the trip's days.
+- **Votes.** An open vote about a ride is hidden once either end of that ride is
+  removed, moved or swapped, and returns if that's undone (`livePolls`).
+- **Preferences without chat.** The preferences dialog opens from the budget or
+  from "Add or change" and includes a daily budget.
+- **Long trips.** Trips of three or more days have buttons to jump to a day.
+- **Itinerary.** It copies as text, and stop names link to Google Maps.
+- Sample places outside New York stay in one spot per trip. They used to move
+  with each search, so the same name could appear twice.
