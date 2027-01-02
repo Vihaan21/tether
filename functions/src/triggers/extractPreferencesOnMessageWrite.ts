@@ -1,3 +1,4 @@
+import { extractWithFallback } from "../services/llm/extraction";
 /**
  * extractPreferencesOnMessageWrite — docs/SPEC.md Section 12.1.
  * Trigger: trips/{tripId}/messages/{messageId} onCreate.
@@ -7,12 +8,11 @@ import { logger } from "firebase-functions/v2";
 import { FieldValue } from "firebase-admin/firestore";
 import { config } from "../config";
 import { db, postAgentMessage } from "../utils/firestoreHelpers";
-import { mockLlmProvider } from "../services/llm/mockLlmProvider";
-import { grokLlmProvider } from "../services/llm/grokLlmProvider";
+import { tripLength } from "../utils/dateTime";
 import { extractedIntentSchema } from "../utils/validation";
 import { preferencesHeardMessage } from "../services/commentary/thirdFriendMessages";
 import { withOptionalGrokCommentary } from "../services/commentary/grokCommentary";
-import type { ExtractedIntent, TripPreference } from "../types/tripTypes";
+import type { TripPreference } from "../types/tripTypes";
 
 export const extractPreferencesOnMessageWrite = onDocumentCreated(
   "trips/{tripId}/messages/{messageId}",
@@ -56,32 +56,14 @@ export const extractPreferencesOnMessageWrite = onDocumentCreated(
       // (SPEC.md Section 25: "If Grok fails ... Use mock extractor or
       // deterministic keyword extraction") rather than failing the whole
       // message outright.
-      let raw: ExtractedIntent;
       const existingPrefsSnap = !config.useMockAi && config.grokApiKey
-        ? await db()
-            .collection(`trips/${tripId}/preferences`)
-            .where("status", "!=", "dismissed")
-            .limit(20)
-            .get()
+        ? await db().collection(`trips/${tripId}/preferences`).where("status", "!=", "dismissed").limit(20).get()
         : null;
-
-      if (!config.useMockAi && config.grokApiKey) {
-        try {
-          const existingPreferences = existingPrefsSnap!.docs.map(
-            (d) => ({ ...(d.data() as TripPreference), id: d.id }),
-          );
-          raw = await grokLlmProvider.extractPreferences({ message: message.text, existingPreferences });
-        } catch (grokErr) {
-          logger.error("extractPreferencesOnMessageWrite: Grok extraction failed, falling back to mock", {
-            tripId,
-            messageId,
-            error: grokErr instanceof Error ? grokErr.message : "unknown error",
-          });
-          raw = await mockLlmProvider.extractPreferences({ message: message.text, existingPreferences: [] });
-        }
-      } else {
-        raw = await mockLlmProvider.extractPreferences({ message: message.text, existingPreferences: [] });
-      }
+      const raw = await extractWithFallback({
+        message: message.text,
+        existingPreferences: existingPrefsSnap?.docs.map((d) => ({ ...(d.data() as TripPreference), id: d.id })) ?? [],
+        tripDays: tripLength(trip),
+      });
 
       const parsed = extractedIntentSchema.safeParse(raw);
 
@@ -95,7 +77,12 @@ export const extractPreferencesOnMessageWrite = onDocumentCreated(
         return;
       }
 
-      const { intents } = parsed.data;
+      // Saying "great food" twice shouldn't ask for the same thing twice.
+      const knownSnap = await db().collection(`trips/${tripId}/preferences`).where("status", "!=", "dismissed").get();
+      const known = new Set(
+        knownSnap.docs.filter((d) => d.data().sourceMessageId !== messageId).map((d) => `${d.data().category}:${d.data().value}`),
+      );
+      const intents = parsed.data.intents.filter((i) => !known.has(`${i.category}:${i.value}`));
 
       const batch = db().batch();
       intents.forEach((intent, index) => {
@@ -111,6 +98,7 @@ export const extractPreferencesOnMessageWrite = onDocumentCreated(
           confidence: intent.confidence,
           sourceMessageId: messageId,
           proposedBy: "thirdFriend",
+          saidBy: message.senderId ?? null,
           confirmedBy: [],
           status: "suggested",
           createdAt: FieldValue.serverTimestamp() as unknown as Date,

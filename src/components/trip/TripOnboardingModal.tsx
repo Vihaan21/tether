@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
-import { saveOnboardingPreferences, setTripPace } from "../../lib/actions";
-import type { PreferenceCategory } from "../../types/trip";
+import { dismissPreference, saveOnboardingPreferences, setTripPace } from "../../lib/actions";
+import { currentPreferences, ownerOf } from "../../../functions/src/services/analysis/placeFit";
+import { formatCurrency } from "../../lib/format";
+import type { PreferenceCategory, TripPreference } from "../../types/trip";
 
 // Tag vocabulary matches INTEREST_TAG_TO_SEARCH_CATEGORY in
 // functions/src/services/analysis/suggestionsAnalysis.ts — the `value`
@@ -10,6 +12,7 @@ import type { PreferenceCategory } from "../../types/trip";
 // not just display copy. Keep the two in sync if either changes.
 const ACTIVITY_OPTIONS = [
   { value: "sightseeing", label: "Sightseeing & culture" },
+  { value: "museum", label: "Museums" },
   { value: "outdoors", label: "Outdoors & nature" },
   { value: "shopping", label: "Shopping" },
   { value: "local_markets", label: "Local markets" },
@@ -17,13 +20,15 @@ const ACTIVITY_OPTIONS = [
   { value: "relaxation", label: "Relaxation" },
 ];
 
-const EXPERIENCE_OPTIONS: Array<{ value: "relaxed" | "balanced" | "packed"; label: string; hint: string }> = [
-  { value: "relaxed", label: "Relaxed", hint: "Plenty of downtime, nothing rushed" },
-  { value: "balanced", label: "Balanced", hint: "A mix of planned stops and free time" },
-  { value: "packed", label: "Packed", hint: "See and do as much as possible" },
+type Pace = "relaxed" | "balanced" | "packed";
+const PACE_OPTIONS: Array<{ value: Pace; label: string }> = [
+  { value: "relaxed", label: "Relaxed" },
+  { value: "balanced", label: "Balanced" },
+  { value: "packed", label: "Packed" },
 ];
 
 const FOOD_OPTIONS = [
+  { value: "food", label: "Great food" },
   { value: "local_cuisine", label: "Local cuisine" },
   { value: "street_food", label: "Street food" },
   { value: "fine_dining", label: "Fine dining" },
@@ -35,213 +40,166 @@ const DIETARY_OPTIONS = [
   { value: "vegan", label: "Vegan" },
 ];
 
-type Step = 1 | 2 | 3;
-
-function Chip({
+function Choices<T extends string>({
+  legend,
+  options,
   selected,
-  onClick,
-  children,
+  onToggle,
 }: {
-  selected: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
+  legend: string;
+  options: Array<{ value: T; label: string }>;
+  selected: Set<T>;
+  onToggle: (value: T) => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={selected}
-      className={`rounded-full border px-3 py-1.5 text-sm transition-colors ${
-        selected
-          ? "border-primary bg-primary-soft text-primary"
-          : "border-border bg-surface-elevated text-text-secondary hover:border-primary/40"
-      }`}
-    >
-      {children}
-    </button>
+    <fieldset>
+      <legend className="mb-2 text-[15px] font-bold">{legend}</legend>
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={selected.has(o.value)}
+            onClick={() => onToggle(o.value)}
+            className={`h-9 rounded-full border px-3.5 text-[15px] transition-colors ${
+              selected.has(o.value)
+                ? "border-primary bg-primary text-on-primary"
+                : "border-border text-text-secondary hover:border-text-muted/60 hover:text-text-primary"
+            }`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
-function toggle(set: Set<string>, value: string): Set<string> {
+function toggled<T>(set: Set<T>, value: T): Set<T> {
   const next = new Set(set);
-  if (next.has(value)) next.delete(value);
-  else next.add(value);
+  if (!next.delete(value)) next.add(value);
   return next;
 }
 
 /**
- * Trip-creation onboarding — asks the trip's first questions (what to do,
- * what kind of experience, what food) right after a location is picked, so
- * the nearby-suggestions list (SuggestionTray, populated via
- * ensureTripSuggestions -> populateSuggestionsNearCenter) is scoped to
- * this group's answers instead of a generic unfiltered sweep. Answers are
- * written as confirmed TripPreference docs (saveOnboardingPreferences);
- * skipping is always allowed since this is a nice-to-have narrowing step,
- * not a blocker to opening the trip.
+ * What one person wants, without having to phrase it in the chat. Asked once
+ * after a trip is created (skippable) and open any time from the trip room,
+ * where it starts from what the group has already confirmed.
  */
 export function TripOnboardingModal({
   open,
   tripId,
   uid,
+  confirmed,
+  currentPace,
   onDone,
 }: {
   open: boolean;
   tripId: string;
   uid: string;
+  /** Only in the trip room. */
+  confirmed?: TripPreference[];
+  currentPace?: Pace;
   onDone: () => void;
 }) {
-  const [step, setStep] = useState<Step>(1);
-  const [activities, setActivities] = useState<Set<string>>(new Set());
-  const [experience, setExperience] = useState<"relaxed" | "balanced" | "packed" | null>(null);
-  const [food, setFood] = useState<Set<string>>(new Set());
-  const [dietary, setDietary] = useState<Set<string>>(new Set());
+  const editing = confirmed !== undefined;
+  const already = (category: PreferenceCategory) => (confirmed ?? []).filter((p) => p.status === "confirmed" && p.category === category);
+  const [interests, setInterests] = useState(() => new Set(already("interest").map((p) => String(p.value))));
+  const [dietary, setDietary] = useState(() => new Set(already("constraint").map((p) => String(p.value))));
+  const [pace, setPace] = useState<Pace | null>(currentPace ?? null);
+  const mine = already("budget").filter((p) => (ownerOf(p) ?? (p.confirmedBy.includes(uid) ? uid : null)) === uid);
+  const current = currentPreferences(confirmed ?? []);
+  const others = already("budget").filter((p) => !mine.includes(p) && current.includes(p)).map((p) => Number(p.value));
+  const latest = mine.filter((p) => current.includes(p));
+  const startBudget = latest.length ? String(Math.min(...latest.map((p) => Number(p.value)))) : "";
+  const [budget, setBudget] = useState(startBudget);
+
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  function reset() {
-    setStep(1);
-    setActivities(new Set());
-    setExperience(null);
-    setFood(new Set());
-    setDietary(new Set());
-  }
-
+  // Saved before the room opens: the first nearby places are chosen from these answers.
   async function finish() {
+    const entries: Array<{ category: PreferenceCategory; value: string | number; label: string }> = [
+      ...[...ACTIVITY_OPTIONS, ...FOOD_OPTIONS]
+        .filter((o) => interests.has(o.value) && !already("interest").some((p) => p.value === o.value))
+        .map((o) => ({ category: "interest" as const, ...o })),
+      ...DIETARY_OPTIONS.filter((o) => dietary.has(o.value) && !already("constraint").some((p) => p.value === o.value)).map((o) => ({ category: "constraint" as const, ...o })),
+      ...(budget !== startBudget && Number(budget) > 0
+        ? [{ category: "budget" as const, value: Number(budget), label: `~$${Number(budget)}/day per person` }]
+        : []),
+      ...PACE_OPTIONS.filter((o) => o.value === pace && pace !== currentPace).map((o) => ({
+        category: "pace" as const,
+        value: o.value,
+        label: `${o.label} pace`,
+      })),
+    ];
+    const known = new Set([...ACTIVITY_OPTIONS, ...FOOD_OPTIONS, ...DIETARY_OPTIONS].map((o) => o.value));
+    const dropped = [
+      ...already("interest").filter((p) => known.has(String(p.value)) && !interests.has(String(p.value))),
+      ...already("constraint").filter((p) => known.has(String(p.value)) && !dietary.has(String(p.value))),
+      ...(budget !== startBudget ? mine : []),
+      ...(pace !== currentPace ? already("pace") : []),
+    ];
     setSaving(true);
+    setFailed(false);
     try {
-      const entries: Array<{ category: PreferenceCategory; value: string; label: string }> = [];
-      for (const value of activities) {
-        const opt = ACTIVITY_OPTIONS.find((o) => o.value === value);
-        if (opt) entries.push({ category: "interest", value: opt.value, label: opt.label });
-      }
-      for (const value of food) {
-        const opt = FOOD_OPTIONS.find((o) => o.value === value);
-        if (opt) entries.push({ category: "interest", value: opt.value, label: opt.label });
-      }
-      for (const value of dietary) {
-        const opt = DIETARY_OPTIONS.find((o) => o.value === value);
-        if (opt) entries.push({ category: "constraint", value: opt.value, label: opt.label });
-      }
-      if (experience) {
-        const opt = EXPERIENCE_OPTIONS.find((o) => o.value === experience);
-        if (opt) entries.push({ category: "pace", value: opt.value, label: `${opt.label} pace` });
-      }
-
-      if (entries.length > 0) {
-        await saveOnboardingPreferences(tripId, uid, entries);
-      }
-      if (experience) {
-        await setTripPace(tripId, experience);
-      }
-    } finally {
-      setSaving(false);
-      reset();
+      await Promise.all([
+        ...dropped.map((p) => dismissPreference(tripId, p.id)),
+        entries.length ? saveOnboardingPreferences(tripId, uid, entries) : undefined,
+        pace && pace !== currentPace ? setTripPace(tripId, pace) : undefined,
+      ]);
       onDone();
+    } catch {
+      setFailed(true);
+      setSaving(false);
     }
   }
 
-  function skip() {
-    reset();
-    onDone();
-  }
-
   return (
-    <Modal open={open} onClose={skip} title="A few quick questions">
-      <p className="mb-4 -mt-2 text-xs text-text-muted">
-        Step {step} of 3 · This tailors the nearby-places list Tether builds for this trip.
-      </p>
-
-      {step === 1 && (
+    <Modal open={open} onClose={onDone} title={editing ? "What should this trip respect?" : "What are you into?"}>
+      <div className="flex flex-col gap-5">
+        <Choices legend="Things to do" options={ACTIVITY_OPTIONS} selected={interests} onToggle={(v) => setInterests((s) => toggled(s, v))} />
+        <Choices legend="Food" options={FOOD_OPTIONS} selected={interests} onToggle={(v) => setInterests((s) => toggled(s, v))} />
+        <Choices legend="Dietary needs" options={DIETARY_OPTIONS} selected={dietary} onToggle={(v) => setDietary((s) => toggled(s, v))} />
         <div>
-          <p className="mb-3 text-sm text-text-secondary">What do you want to do on this trip?</p>
-          <div className="flex flex-wrap gap-2">
-            {ACTIVITY_OPTIONS.map((opt) => (
-              <Chip
-                key={opt.value}
-                selected={activities.has(opt.value)}
-                onClick={() => setActivities((s) => toggle(s, opt.value))}
-              >
-                {opt.label}
-              </Chip>
-            ))}
+          <label htmlFor="daily-budget" className="text-[15px] font-bold">
+            Budget per person, per day
+          </label>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-text-secondary">$</span>
+            <input
+              id="daily-budget"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={5000}
+              step={1}
+              className="field w-32"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+              placeholder="No limit"
+            />
           </div>
+          <p className="mt-1.5 text-sm text-text-muted">
+            {others.length > 0
+              ? `Someone else set ${formatCurrency(Math.min(...others))}. Tether plans to the lowest limit.`
+              : "If several people set one, Tether plans to the lowest."}
+          </p>
         </div>
+        <Choices legend="Pace" options={PACE_OPTIONS} selected={new Set(pace ? [pace] : [])} onToggle={(v) => setPace(v === pace ? null : v)} />
+      </div>
+      {failed && (
+        <p role="alert" className="mt-4 text-sm text-danger">
+          Your answers didn't save. Try again, or tell Tether in the chat.
+        </p>
       )}
-
-      {step === 2 && (
-        <div>
-          <p className="mb-3 text-sm text-text-secondary">What kind of experience are you after?</p>
-          <div className="flex flex-col gap-2">
-            {EXPERIENCE_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setExperience(opt.value)}
-                aria-pressed={experience === opt.value}
-                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                  experience === opt.value
-                    ? "border-primary bg-primary-soft"
-                    : "border-border bg-surface-elevated hover:border-primary/40"
-                }`}
-              >
-                <p className="text-sm font-medium text-text-primary">{opt.label}</p>
-                <p className="text-xs text-text-muted">{opt.hint}</p>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {step === 3 && (
-        <div className="flex flex-col gap-4">
-          <div>
-            <p className="mb-3 text-sm text-text-secondary">What food are you into?</p>
-            <div className="flex flex-wrap gap-2">
-              {FOOD_OPTIONS.map((opt) => (
-                <Chip
-                  key={opt.value}
-                  selected={food.has(opt.value)}
-                  onClick={() => setFood((s) => toggle(s, opt.value))}
-                >
-                  {opt.label}
-                </Chip>
-              ))}
-            </div>
-          </div>
-          <div>
-            <p className="mb-3 text-xs uppercase tracking-wide text-text-muted">Dietary needs (optional)</p>
-            <div className="flex flex-wrap gap-2">
-              {DIETARY_OPTIONS.map((opt) => (
-                <Chip
-                  key={opt.value}
-                  selected={dietary.has(opt.value)}
-                  onClick={() => setDietary((s) => toggle(s, opt.value))}
-                >
-                  {opt.label}
-                </Chip>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="mt-5 flex items-center justify-between">
-        <button type="button" onClick={skip} className="text-xs text-text-muted hover:text-text-secondary">
-          Skip
-        </button>
-        <div className="flex gap-2">
-          {step > 1 && (
-            <Button variant="secondary" onClick={() => setStep((s) => (s - 1) as Step)} disabled={saving}>
-              Back
-            </Button>
-          )}
-          {step < 3 ? (
-            <Button onClick={() => setStep((s) => (s + 1) as Step)}>Next</Button>
-          ) : (
-            <Button onClick={() => void finish()} disabled={saving}>
-              {saving ? "Saving…" : "Show recommendations"}
-            </Button>
-          )}
-        </div>
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onDone}>
+          {editing ? "Cancel" : "Skip"}
+        </Button>
+        <Button disabled={saving} onClick={() => void finish()}>
+          {editing ? "Save" : "Open the trip"}
+        </Button>
       </div>
     </Modal>
   );

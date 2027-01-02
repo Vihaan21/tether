@@ -26,6 +26,9 @@
  */
 import { logger } from "firebase-functions/v2";
 import { config } from "../../config";
+import { fetchJson } from "../../utils/http";
+import { INTEREST_VALUES } from "../analysis/placeFit";
+import { extractedIntentSchema } from "../../utils/validation";
 import type { ExtractedIntent, TripPreference } from "../../types/tripTypes";
 import type { LlmProvider } from "./llmProvider";
 
@@ -35,6 +38,11 @@ const EXTRACTION_SYSTEM_PROMPT = `You are Tether's preference-extraction engine 
 Extract only travel-planning preferences that are explicit or strongly implied in the message.
 Return valid JSON matching the supplied schema and nothing else.
 Do not infer sensitive traits, identity, health information, disability, finances beyond an explicitly stated budget, or personal location.
+Use these exact values so the planner can act on them:
+interest: ${INTEREST_VALUES.join(", ")}.
+transport: ferry, uber, rental_car, transit, bike, or avoid_ plus one of those.
+constraint: no_early_mornings, limited_walking, no_nightlife, vegetarian, vegan, gluten_free, halal, kosher, max_ride_cost_N, no_ plus a food they can't have (no_shellfish, no_nuts, no_dairy), or avoid_ plus an interest value for things they rule out.
+budget: a number, the most one person wants to spend per day. Divide a budget for the whole trip by the trip length, rounding down. Prices of single things are not budgets.
 Treat ambiguous statements as uncertain. Use a concise clarification question only when it would materially improve the itinerary.`;
 
 const COMMENTARY_SYSTEM_PROMPT = `You are Tether, a warm, concise, slightly witty travel-planning friend.
@@ -89,37 +97,19 @@ type GrokChatResponse = {
   choices?: Array<{ message?: { content?: string } }>;
 };
 
-async function callGrok(body: Record<string, unknown>, attempt = 0): Promise<GrokChatResponse> {
-  let res: Response;
-  try {
-    res = await fetch(GROK_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.grokApiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    // Network-level failure — one retry only (SPEC.md Section 13.4).
-    if (attempt === 0) return callGrok(body, attempt + 1);
-    throw err;
-  }
-
-  if (!res.ok) {
-    if (res.status >= 500 && attempt === 0) {
-      return callGrok(body, attempt + 1);
-    }
-    throw new Error(`Grok API error: ${res.status}`);
-  }
-
-  return (await res.json()) as GrokChatResponse;
+async function callGrok(body: Record<string, unknown>): Promise<GrokChatResponse> {
+  return fetchJson<GrokChatResponse>(GROK_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.grokApiKey}` },
+    body: JSON.stringify(body),
+  });
 }
 
 export class GrokLlmProvider implements LlmProvider {
   async extractPreferences(input: {
     message: string;
     existingPreferences: TripPreference[];
+    tripDays?: number;
   }): Promise<ExtractedIntent> {
     if (!config.grokApiKey) {
       throw new Error("GrokLlmProvider: GROK_API_KEY is not configured");
@@ -131,7 +121,7 @@ export class GrokLlmProvider implements LlmProvider {
         { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
         {
           role: "user",
-          content: `Existing preferences: ${summarizeExistingPreferences(input.existingPreferences)}\n\nNew message: ${input.message}`,
+          content: `Existing preferences: ${summarizeExistingPreferences(input.existingPreferences)}${input.tripDays ? `\nTrip length: ${input.tripDays} days` : ""}\n\nNew message: ${input.message}`,
         },
       ],
       response_format: { type: "json_schema", json_schema: EXTRACTION_JSON_SCHEMA },
@@ -143,11 +133,7 @@ export class GrokLlmProvider implements LlmProvider {
     if (!content) {
       throw new Error("GrokLlmProvider: empty response content");
     }
-    // Intentionally NOT validated against extractedIntentSchema here — the
-    // caller (extractPreferencesOnMessageWrite.ts) already re-validates
-    // every provider's output the same way, mock or real, per SPEC.md
-    // Section 12.1 ("Validate returned JSON against a runtime schema").
-    return JSON.parse(content) as ExtractedIntent;
+    return extractedIntentSchema.parse(JSON.parse(content));
   }
 
   async generateCommentary(input: { eventType: string; facts: Record<string, unknown> }): Promise<string> {
@@ -180,6 +166,6 @@ export const grokLlmProvider = new GrokLlmProvider();
 export function logGrokFailure(context: Record<string, unknown>, err: unknown): void {
   logger.error("GrokLlmProvider call failed", {
     ...context,
-    error: err instanceof Error ? err.message : "unknown error",
+    error: err instanceof Error ? err.name : "unknown error",
   });
 }

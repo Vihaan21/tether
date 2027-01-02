@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { deleteDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import { heartbeat, leave } from "../lib/sandbox/engine";
+import { isSandboxTrip } from "../lib/sandbox/store";
 import { presenceDoc } from "../lib/firestore";
 
 // Comfortably inside useTripPresence.ts's 40s online window even allowing
@@ -19,6 +21,19 @@ const HEARTBEAT_INTERVAL_MS = 20_000;
 export function usePresence(tripId: string | undefined, uid: string | undefined, name: string): void {
   useEffect(() => {
     if (!tripId || !uid) return;
+
+    if (isSandboxTrip(tripId)) {
+      const beat = () => heartbeat(uid);
+      const exit = () => leave(uid);
+      beat();
+      const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
+      window.addEventListener("pagehide", exit);
+      return () => {
+        clearInterval(timer);
+        window.removeEventListener("pagehide", exit);
+        exit();
+      };
+    }
 
     const ref = presenceDoc(tripId, uid);
     const writeHeartbeat = () => {

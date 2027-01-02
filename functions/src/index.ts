@@ -14,7 +14,7 @@ export { extractPreferencesOnMessageWrite } from "./triggers/extractPreferencesO
 // gap-fill scoring (12.3), and the analysis-doc recompute (12.5) all run
 // off this one stops/{stopId} trigger — see checkNeighborConflicts.ts's
 // header comment for why they're folded together.
-export { checkNeighborConflicts } from "./triggers/checkNeighborConflicts";
+export { checkNeighborConflicts, onPreferenceChanged } from "./triggers/checkNeighborConflicts";
 
 // Recommendation-acceptance flow (Section 22): server-side stop creation
 // once a client flips a recommendation to "accepted".
@@ -28,11 +28,13 @@ export { createDecisionPoll, resolvePollOnVote } from "./triggers/createDecision
 export { joinTrip } from "./triggers/joinTrip";
 export { createTrip } from "./triggers/createTrip";
 
+// Drafts the empty days from confirmed preferences, on request only.
+export { draftTrip } from "./triggers/draftTrip";
+
+// Another place for the same time, and the swap that helps an over-budget plan most.
+export { swapStop } from "./triggers/swapStop";
+
 // Nearby-suggestions pipeline: populate a browsable "things to do near the
 // destination" list once the trip's location is known, and materialize a
 // real stop once a member drags one into a day.
 export { ensureTripSuggestions, onSuggestionAddedToPlan } from "./triggers/tripSuggestions";
-
-// TEMPORARY — one-off admin seeding endpoint, deployed and invoked once
-// then torn down. Do not leave this exported long-term.
-export { seedDemoTripOnce } from "./seed/seedDemoTripOnce";

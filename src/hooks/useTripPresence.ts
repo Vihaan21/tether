@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { onSnapshot, Timestamp } from "firebase/firestore";
+import { isSandboxTrip } from "../lib/sandbox/store";
+import { useSandboxState } from "../lib/sandbox/hooks";
+import { onSnapshot, type Timestamp } from "firebase/firestore";
 import { presenceCol } from "../lib/firestore";
 
 /**
@@ -30,8 +32,10 @@ export function useTripPresence(tripId: string | undefined): {
     return () => clearInterval(interval);
   }, []);
 
+  const sandbox = useSandboxState(isSandboxTrip(tripId));
+
   useEffect(() => {
-    if (!tripId) return;
+    if (!tripId || isSandboxTrip(tripId)) return;
 
     const unsubscribe = onSnapshot(presenceCol(tripId), (snapshot) => {
       const next: PresenceEntry[] = snapshot.docs.map((docSnap) => {
@@ -48,6 +52,14 @@ export function useTripPresence(tripId: string | undefined): {
 
     return () => unsubscribe();
   }, [tripId]);
+
+  if (sandbox) {
+    const seen = Object.entries(sandbox.presence).map(([uid, lastSeenAtMs]) => ({ uid, name: uid, lastSeenAtMs }));
+    return {
+      entries: seen,
+      onlineUids: new Set(seen.filter((e) => nowMs - e.lastSeenAtMs < ONLINE_WINDOW_MS).map((e) => e.uid)),
+    };
+  }
 
   const onlineUids = new Set(
     entries.filter((e) => nowMs - e.lastSeenAtMs < ONLINE_WINDOW_MS).map((e) => e.uid),

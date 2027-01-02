@@ -1,3 +1,4 @@
+import { fetchJson } from "../../utils/http";
 /**
  * Real Google Routes provider — docs/SPEC.md Section 13.1 (Phase 5 stretch
  * item #5: real routing-provider integration). Implements the same
@@ -19,10 +20,9 @@
  * Results are cached the same way as mock results (routeCache/{cacheKey}),
  * which also reduces real API spend on repeated drags of the same stop.
  */
-import { logger } from "firebase-functions/v2";
 import { config } from "../../config";
 import { getCachedRoute, setCachedRoute } from "../cache/routeCache";
-import { buildRouteCacheKey } from "./mockRoutingProvider";
+import { buildRouteCacheKey } from "./routeModel";
 import type { RouteRequest, RouteResult, RoutingProvider, TravelMode } from "./routingProvider";
 
 const ROUTES_ENDPOINT = "https://routes.googleapis.com/directions/v2:computeRoutes";
@@ -68,6 +68,29 @@ function parseDurationSeconds(duration: string | undefined): number | null {
   return match ? Number(match[1]) : null;
 }
 
+export function buildGoogleRouteRequest(request: RouteRequest, now = new Date()) {
+  const travelMode = GOOGLE_TRAVEL_MODE[request.mode];
+  let departure = request.departureTime;
+  if (departure && !Number.isFinite(departure.getTime())) departure = undefined;
+  if (departure && travelMode === "TRANSIT") {
+    const week = 7 * 86400000;
+    const earliest = now.getTime() - week;
+    const latest = now.getTime() + 100 * 86400000;
+    let instant = departure.getTime();
+    if (instant < earliest) instant += Math.ceil((earliest - instant) / week) * week;
+    if (instant > latest) instant -= Math.ceil((instant - latest) / week) * week;
+    departure = new Date(instant);
+  } else if (departure && departure.getTime() <= now.getTime()) {
+    departure = undefined;
+  }
+  return {
+    origin: { location: { latLng: { latitude: request.origin.lat, longitude: request.origin.lng } } },
+    destination: { location: { latLng: { latitude: request.destination.lat, longitude: request.destination.lng } } },
+    travelMode,
+    ...(departure ? { departureTime: departure.toISOString() } : {}),
+  };
+}
+
 export class GoogleRoutingProvider implements RoutingProvider {
   async getTravelTime(request: RouteRequest): Promise<RouteResult> {
     if (!config.googleMapsApiKey) {
@@ -78,16 +101,8 @@ export class GoogleRoutingProvider implements RoutingProvider {
     const cached = await getCachedRoute(cacheKey);
     if (cached) return cached;
 
-    const body = {
-      origin: { location: { latLng: { latitude: request.origin.lat, longitude: request.origin.lng } } },
-      destination: {
-        location: { latLng: { latitude: request.destination.lat, longitude: request.destination.lng } },
-      },
-      travelMode: GOOGLE_TRAVEL_MODE[request.mode] ?? "DRIVE",
-      ...(request.departureTime ? { departureTime: request.departureTime.toISOString() } : {}),
-    };
-
-    const res = await fetch(ROUTES_ENDPOINT, {
+    const body = buildGoogleRouteRequest(request);
+    const json = await fetchJson<ComputeRoutesResponse>(ROUTES_ENDPOINT, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -96,13 +111,6 @@ export class GoogleRoutingProvider implements RoutingProvider {
       },
       body: JSON.stringify(body),
     });
-
-    if (!res.ok) {
-      logger.error("GoogleRoutingProvider: non-OK response", { status: res.status });
-      throw new Error(`Google Routes API error: ${res.status}`);
-    }
-
-    const json = (await res.json()) as ComputeRoutesResponse;
     const route = json.routes?.[0];
     const durationSeconds = parseDurationSeconds(route?.duration);
     if (!route || durationSeconds == null) {

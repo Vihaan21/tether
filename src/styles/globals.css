@@ -1,26 +1,36 @@
+@import "@fontsource-variable/overpass";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Design tokens — docs/SPEC.md Section 11 */
+/* Design tokens: docs/SPEC.md Section 11, as RGB channels. */
 :root {
-  --bg: #07111f;
-  --surface: #0d1b2a;
-  --surface-hover: #12263a;
-  --surface-elevated: #102235;
-  --border: #1d3850;
-  --text-primary: #f5f9ff;
-  --text-secondary: #a9bed2;
-  --text-muted: #6f89a2;
-  --primary: #4da3ff;
-  --primary-hover: #72b8ff;
-  --primary-strong: #1976d2;
-  --primary-soft: #163a5c;
-  --on-primary: #04101f;
-  --success: #49d18a;
-  --warning: #f6c85f;
-  --danger: #ff6b7a;
-  --danger-soft: #412232;
+  --bg: 7 17 31;
+  --surface: 13 27 42;
+  --surface-hover: 18 38 58;
+  --surface-elevated: 16 34 53;
+  --border: 29 56 80;
+  --text-primary: 245 249 255;
+  --text-secondary: 169 190 210;
+  /* Lifted from the spec's #6F89A2 to reach 4.5:1 on elevated surfaces. */
+  --text-muted: 131 155 180;
+  --primary: 77 163 255;
+  --primary-hover: 114 184 255;
+  --primary-soft: 22 58 92;
+  --on-primary: 4 16 31;
+  --success: 73 209 138;
+  --warning: 246 200 95;
+  --danger: 255 107 122;
+  --danger-soft: 65 34 50;
+
+  /* The final itinerary is printed matter: ink on white. */
+  --paper: 250 252 255;
+  --ink: 10 26 46;
+  --ink-soft: 78 98 122;
+  --rule: 208 219 232;
+
+  color-scheme: dark;
 }
 
 html,
@@ -30,19 +40,90 @@ body,
 }
 
 body {
-  background-color: var(--bg);
-  color: var(--text-primary);
-  font-family:
-    "Inter",
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  background-color: rgb(var(--bg));
+  color: rgb(var(--text-primary));
+  font-family: "Overpass Variable", ui-sans-serif, system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
 }
 
 :focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid rgb(var(--primary));
   outline-offset: 2px;
+}
+
+::selection {
+  background: rgb(var(--primary) / 0.35);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--border)) transparent;
+}
+
+@layer components {
+  .field {
+    @apply w-full rounded-lg border border-border bg-bg px-3 py-2.5 text-[15px] text-text-primary placeholder:text-text-muted hover:border-text-muted/50 focus:border-primary focus:outline-none;
+  }
+}
+
+dialog::backdrop {
+  background: rgb(3 9 18 / 0.72);
+}
+
+/* New chat messages and stops ease in; nothing loops. */
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.arrive {
+  animation: arrive 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.maplibregl-ctrl-attrib {
+  background: rgb(var(--bg) / 0.75) !important;
+  color: rgb(var(--text-secondary)) !important;
+  font-size: 10px;
+}
+.maplibregl-ctrl-attrib a {
+  color: inherit !important;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto;
+    background: white;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-sheet {
+    position: static !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+  }
 }

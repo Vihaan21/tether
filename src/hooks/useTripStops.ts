@@ -10,6 +10,6 @@ function sortStops(items: TripStop[]): TripStop[] {
 }
 
 export function useTripStops(tripId: string | undefined) {
-  const result = useTripCollection<TripStop>(tripId, stopsCol);
+  const result = useTripCollection<TripStop>(tripId, stopsCol, (s) => s.stops);
   return { ...result, data: sortStops(result.data) };
 }

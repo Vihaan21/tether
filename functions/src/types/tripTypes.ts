@@ -27,6 +27,7 @@ export type Trip = {
   id: string;
   name: string;
   destination: string;
+  timeZone?: string;
   // Best-effort geocode of `destination` (Section 13.2's places-provider
   // pattern — Google when configured, otherwise falls back to a fixed
   // demo-safe center so the "nearby suggestions" pipeline never depends on
@@ -85,6 +86,8 @@ export type TripPreference = {
   confidence?: number;
   sourceMessageId?: string | null;
   proposedBy: string | "thirdFriend";
+  /** Whose message Tether heard it in. */
+  saidBy?: string | null;
   confirmedBy: string[];
   status: PreferenceStatus;
   createdAt: Date;
@@ -116,6 +119,7 @@ export type PollOption = {
 };
 
 export type TripPoll = {
+  relatedStopIds?: string[];
   id: string;
   question: string;
   category: PollCategory;
@@ -167,6 +171,13 @@ export type TripStop = {
   placeId: string;
   name: string;
   category: StopCategory;
+  /** What kind of place it is, main one first ("museum", "outdoor"). Missing on older stops. */
+  kinds?: string[];
+  /** Set on stops that came from a drafted plan, so the whole draft can be undone. */
+  draftId?: string | null;
+  /** What a swap replaced, so it can be put back. */
+  swappedFrom?: Partial<TripStop> | null;
+  swappedAt?: Date | null;
   lat: number;
   lng: number;
   day: number;
@@ -256,6 +267,11 @@ export type TripSuggestion = {
   placeId: string;
   name: string;
   category: string;
+  /** Every kind of place it counts as; `category` is the main one. */
+  categories?: string[];
+  servesVegetarianFood?: boolean | null;
+  /** Why it suits this group, in plain words. */
+  fitReasons?: string[];
   lat: number;
   lng: number;
   rating: number | null;

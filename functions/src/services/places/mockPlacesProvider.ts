@@ -1,97 +1,55 @@
 /**
- * Deterministic mock places provider for the NYC Weekend demo —
- * docs/SPEC.md Section 13.2. Small static candidate set (policy-compliant
- * mock metadata only, no scraping) reused/extended from the seed fixture's
- * Chelsea Market entry (functions/src/seed/fixtures.ts).
+ * Deterministic sample places for demo mode (docs/SPEC.md Section 13.2).
+ * Real New York places and coordinates with sample ratings and prices, plus
+ * clearly generic stand-ins for every other city. No network, no imports
+ * beyond types: the browser demo loads this file directly.
  */
 import type { PlaceCandidate, PlaceSearchRequest, PlacesProvider } from "./placesProvider";
 
-const CANDIDATES: PlaceCandidate[] = [
-  {
-    placeId: "place-chelsea-market",
-    name: "Chelsea Market",
-    categories: ["food", "shopping", "market"],
-    // Kept within ~450m of the seeded ferry stop (40.7038, -73.9909) so a
-    // live gap-fill run stays consistent with the seeded "6-minute walk"
-    // stop fixture — see functions/src/seed/fixtures.ts.
-    lat: 40.7073,
-    lng: -73.9908,
-    rating: 4.6,
-    reviewCount: 18700,
-    priceLevel: 2,
-    estimatedCostPerPerson: 18,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-brooklyn-flea",
-    name: "Brooklyn Flea",
-    categories: ["shopping", "market"],
-    lat: 40.7024,
-    lng: -73.9877,
-    rating: 4.4,
-    reviewCount: 3200,
-    priceLevel: 2,
-    estimatedCostPerPerson: 15,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-books-are-magic",
-    name: "Books Are Magic",
-    categories: ["shopping", "activity"],
-    lat: 40.6873,
-    lng: -73.9977,
-    rating: 4.8,
-    reviewCount: 850,
-    priceLevel: 2,
-    estimatedCostPerPerson: 10,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-halal-guys",
-    name: "The Halal Guys",
-    categories: ["food"],
-    lat: 40.7644,
-    lng: -73.9793,
-    rating: 4.3,
-    reviewCount: 24500,
-    priceLevel: 1,
-    estimatedCostPerPerson: 12,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-  {
-    placeId: "place-domino-park",
-    name: "Domino Park",
-    // "scenic" is appended (not prepended) so it doesn't change this
-    // candidate's default display category (categories[0]) for the
-    // general gap-fill path — see gapFillAnalysis.ts. It's only used as a
-    // filter tag by the sunset-suggestion feature (sunsetAnalysis.ts),
-    // which searches specifically for `categories: ["scenic"]`. A
-    // waterfront East River park is a genuinely good sunset-viewing spot.
-    categories: ["activity", "outdoor", "scenic"],
-    lat: 40.7178,
-    lng: -73.9668,
-    rating: 4.7,
-    reviewCount: 6400,
-    priceLevel: 0,
-    estimatedCostPerPerson: 0,
-    openAtRequestedTime: true,
-    providerAttribution: "Mock Places Data",
-    providerUrl: null,
-    imageUrl: null,
-  },
-];
+// [id, name, categories (display category first), lat, lng, rating, reviews, price level, cost per person]
+const CANDIDATES: PlaceCandidate[] = (
+  [
+    ["place-time-out-market", "Time Out Market", ["food", "market"], 40.7033, -73.9917, 4.5, 11200, 2, 22],
+    ["place-brooklyn-flea", "Brooklyn Flea", ["shopping", "market"], 40.703, -73.9885, 4.4, 3200, 1, 15],
+    ["place-brooklyn-bridge-park", "Brooklyn Bridge Park", ["outdoor", "activity", "scenic"], 40.7003, -73.9967, 4.8, 24100, 0, 0],
+    ["place-domino-park", "Domino Park", ["outdoor", "activity", "scenic"], 40.7146, -73.9677, 4.7, 6400, 0, 0],
+    ["place-devocion", "Devoción Coffee", ["food"], 40.7163, -73.9646, 4.6, 3900, 1, 9],
+    ["place-transit-museum", "New York Transit Museum", ["museum", "activity"], 40.6905, -73.99, 4.7, 5800, 1, 10],
+    ["place-tenement-museum", "Tenement Museum", ["museum", "activity"], 40.7188, -73.9901, 4.7, 6900, 2, 30],
+    ["place-katzs", "Katz's Delicatessen", ["food"], 40.7223, -73.9874, 4.5, 41000, 2, 30],
+    ["place-strand", "Strand Bookstore", ["shopping", "activity"], 40.7332, -73.9907, 4.7, 19800, 1, 15],
+    ["place-little-island", "Little Island", ["outdoor", "activity", "scenic"], 40.742, -74.0107, 4.6, 15300, 0, 0],
+    ["place-union-square-market", "Union Square Greenmarket", ["market", "food"], 40.7365, -73.9903, 4.7, 8800, 1, 12],
+    ["place-halal-guys", "The Halal Guys", ["food"], 40.7618, -73.9793, 4.3, 24500, 1, 12],
+    ["place-superiority-burger", "Superiority Burger", ["food"], 40.7267, -73.9836, 4.5, 2100, 2, 20],
+    ["place-morgan-library", "The Morgan Library", ["museum", "activity"], 40.7492, -73.9814, 4.7, 5200, 2, 25],
+    ["place-village-vanguard", "Village Vanguard", ["nightlife", "activity"], 40.7361, -74.0018, 4.7, 3100, 3, 40],
+    ["place-cookshop", "Cookshop", ["food"], 40.7454, -74.0054, 4.4, 2600, 2, 32],
+    ["place-bubbys", "Bubby's High Line", ["food"], 40.7397, -74.0078, 4.3, 2900, 2, 28],
+    ["place-chelsea-galleries", "Chelsea Gallery District", ["museum", "activity"], 40.7489, -74.0054, 4.5, 900, 0, 0],
+    // Already in the sample weekend, so these only come up once its plan is cleared.
+    ["place-chelsea-market", "Chelsea Market", ["food", "market", "shopping"], 40.7424, -74.0061, 4.6, 18700, 2, 18],
+    ["place-highline", "The High Line", ["outdoor", "activity", "scenic"], 40.7465, -74.0053, 4.7, 28000, 0, 0],
+    ["place-whitney", "Whitney Museum", ["museum", "activity"], 40.7396, -74.0089, 4.6, 6100, 2, 30],
+    ["place-julianas", "Juliana's Pizza", ["food"], 40.7027, -73.9934, 4.5, 7400, 2, 34],
+    ["place-diner", "Diner", ["food"], 40.7107, -73.9654, 4.5, 1450, 3, 48],
+  ] as Array<[string, string, string[], number, number, number, number, number, number]>
+).map(([placeId, name, categories, lat, lng, rating, reviewCount, priceLevel, estimatedCostPerPerson]) => ({
+  placeId,
+  name,
+  categories,
+  lat,
+  lng,
+  rating,
+  reviewCount,
+  priceLevel,
+  estimatedCostPerPerson,
+  servesVegetarianFood: categories.includes("food") ? placeId !== "place-katzs" : null,
+  openAtRequestedTime: null, // typical hours apply (see likelyOpen)
+  providerAttribution: "Sample data",
+  providerUrl: null,
+  imageUrl: null,
+}));
 
 function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371000;
@@ -105,20 +63,31 @@ function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng:
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-// Generic per-category name templates used to synthesize candidates near
-// an arbitrary center (see syntheticCandidatesNear below). The fixed
-// CANDIDATES above stay NYC-pinned so seeded/gap-fill fixtures (which
-// reference them by placeId) keep working; this covers every other
-// destination so "nearby suggestions" never comes back empty just because
-// a trip isn't in New York (SPEC.md Section 18 — demo must never depend on
-// a live API, and that includes not silently degrading to nothing).
-const SYNTHETIC_TEMPLATES: Record<string, string[]> = {
-  food: ["Corner Bistro", "The Local Kitchen", "Riverside Café", "Market Street Eatery"],
-  activity: ["City Museum", "Old Town Walking Tour", "Central Gallery", "Heritage House"],
-  outdoor: ["Riverside Park", "Botanical Gardens", "Scenic Overlook Trail"],
-  shopping: ["Artisan Market Hall", "Main Street Boutiques"],
-  market: ["Farmers Market Square", "Night Market Row"],
-};
+// Generic stand-ins for every other city, so a trip outside New York never
+// opens to an empty list. [name, categories (display category first)]
+const SYNTHETIC_PLACES: Array<[string, string[]]> = [
+  ["Corner Bistro", ["food"]],
+  ["The Local Kitchen", ["food"]],
+  ["Riverside Café", ["food"]],
+  ["Market Street Eatery", ["food"]],
+  ["Garden Terrace", ["food"]],
+  ["Station Grill", ["food"]],
+  ["Harbor Kitchen", ["food"]],
+  ["The Corner Table", ["food"]],
+  ["City Museum", ["museum", "activity"]],
+  ["Central Gallery", ["museum", "activity"]],
+  ["Old Town Walking Tour", ["activity"]],
+  ["Heritage House", ["activity"]],
+  ["Riverside Park", ["outdoor", "scenic"]],
+  ["Botanical Gardens", ["outdoor", "scenic"]],
+  ["Hilltop Viewpoint", ["scenic", "outdoor"]],
+  ["Artisan Hall", ["shopping"]],
+  ["Main Street Boutiques", ["shopping"]],
+  ["Farmers Market Square", ["market", "food"]],
+  ["Late Night Jazz Room", ["nightlife"]],
+];
+
+const OUT_OF_TOWN_METERS = 10000;
 
 function hashSeed(input: string): number {
   let hash = 0;
@@ -143,52 +112,35 @@ function offsetCenter(
 function syntheticCandidatesNear(
   center: { lat: number; lng: number },
   categories: string[],
-  radiusMeters: number,
 ): PlaceCandidate[] {
-  const wantedCategories = categories.length > 0 ? categories : Object.keys(SYNTHETIC_TEMPLATES);
-  const out: PlaceCandidate[] = [];
-  for (const category of wantedCategories) {
-    const names = SYNTHETIC_TEMPLATES[category];
-    if (!names) continue;
-    for (const name of names) {
-      const seed = hashSeed(`${center.lat.toFixed(3)},${center.lng.toFixed(3)},${name}`);
-      const { lat, lng } = offsetCenter(center, seed, Math.min(radiusMeters * 0.8, 2500));
-      out.push({
-        placeId: `mock-${category}-${hashSeed(name)}-${center.lat.toFixed(3)}-${center.lng.toFixed(3)}`,
+  const at = `${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
+  return SYNTHETIC_PLACES
+    .filter(([, kinds]) => categories.length === 0 || kinds.some((k) => categories.includes(k)))
+    .map(([name, kinds]) => {
+      const seed = hashSeed(`${at},${name}`);
+      const free = kinds.includes("outdoor");
+      return {
+        placeId: `mock-${hashSeed(name)}-${at.replace(",", "-")}`,
         name,
-        categories: [category],
-        lat,
-        lng,
-        rating: 4 + ((seed % 10) / 10) * 0.9,
+        categories: kinds,
+        ...offsetCenter(center, seed, 2400),
+        rating: Math.round((4 + ((seed % 10) / 10) * 0.9) * 10) / 10,
         reviewCount: 200 + (seed % 5000),
-        priceLevel: 1 + (seed % 3),
-        estimatedCostPerPerson: category === "outdoor" ? 0 : 8 + (seed % 6) * 5,
-        openAtRequestedTime: true,
-        providerAttribution: "Mock Places Data",
+        priceLevel: free ? 0 : 1 + (seed % 3),
+        estimatedCostPerPerson: free ? 0 : 8 + (seed % 6) * 5,
+        servesVegetarianFood: null,
+        openAtRequestedTime: null,
+        providerAttribution: "Sample data",
         providerUrl: null,
         imageUrl: null,
-      });
-    }
-  }
-  return out;
+      };
+    });
 }
 
 export class MockPlacesProvider implements PlacesProvider {
   async searchCandidates(request: PlaceSearchRequest): Promise<PlaceCandidate[]> {
-    const constraints = request.hardConstraints.map((c) => c.toLowerCase());
-
-    function passesFilters(c: PlaceCandidate): boolean {
-      if (request.maxPriceLevel != null && (c.priceLevel ?? 0) > request.maxPriceLevel) {
-        return false;
-      }
-      // Simple hard-constraint keyword filter (never inferred — only what
-      // the group explicitly confirmed, e.g. a "vegetarian" constraint
-      // preference value passed straight through by the caller).
-      if (constraints.includes("vegetarian") && c.categories.includes("steakhouse")) {
-        return false;
-      }
-      return true;
-    }
+    // Group rules are applied by the shared scoring code; this only searches.
+    const passesFilters = (c: PlaceCandidate) => request.maxPriceLevel == null || (c.priceLevel ?? 0) <= request.maxPriceLevel;
 
     const fixedMatches = CANDIDATES.filter((c) => {
       const distance = haversineMeters(request.center, { lat: c.lat, lng: c.lng });
@@ -202,8 +154,7 @@ export class MockPlacesProvider implements PlacesProvider {
       return passesFilters(c);
     });
 
-    // The fixed NYC set covers this search — keep behavior identical for
-    // the seeded NYC Weekend demo trip.
+    // The fixed New York set covers this search.
     if (fixedMatches.length > 0) {
       return fixedMatches.sort(
         (a, b) => haversineMeters(request.center, a) - haversineMeters(request.center, b),
@@ -212,8 +163,11 @@ export class MockPlacesProvider implements PlacesProvider {
 
     // Any other destination: synthesize plausible nearby candidates so the
     // suggestions tray is never empty just because a trip isn't in NYC.
-    return syntheticCandidatesNear(request.center, request.categories, request.radiusMeters).filter(
-      passesFilters,
+    const { center, categories, radiusMeters } = request;
+    // A stop on a day trip out of town gets places of its own.
+    const inTown = request.anchor && haversineMeters(request.anchor, center) < OUT_OF_TOWN_METERS;
+    return syntheticCandidatesNear(inTown ? request.anchor! : center, categories).filter(
+      (c) => passesFilters(c) && haversineMeters(center, c) <= Math.max(radiusMeters, 2400),
     );
   }
 

@@ -1,12 +1,9 @@
 /**
- * Auth context — email/password accounts, Google Sign-In, and the seeded
- * demo-member shortcut. Firestore rules require `request.auth.uid` in
- * `trip.members`; new accounts join a trip via the `joinTrip` callable
- * (or create their own). Demo members still sign in to fixed-uid emulator
- * accounts provisioned by `npm run seed:auth`.
+ * Auth context: email/password accounts and Google sign-in. Firestore rules
+ * require `request.auth.uid` in `trip.members`; people join a trip through
+ * the `joinTrip` callable or by creating their own.
  *
- * Persistence is browserSessionPersistence so each tab can be a different
- * person (Section 4 two-window demo).
+ * Persistence is per tab so two tabs can be two different people.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
@@ -17,7 +14,6 @@ import {
   sendPasswordResetEmail,
   updateProfile,
   signOut as firebaseSignOut,
-  type AuthError,
   type User,
 } from "firebase/auth";
 import { setDoc } from "firebase/firestore";
@@ -39,17 +35,10 @@ type AuthContextValue = {
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (input: { name: string; email: string; password: string }) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
-  continueAsDemoUser: (uid: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-const DEMO_AUTH_PASSWORD = "tether-demo-local-pass";
-
-function demoEmail(uid: string): string {
-  return `${uid}@demo.tether.local`;
-}
 
 function toAppUser(firebaseUser: User): AppUser {
   const demoName = DEMO_MEMBER_NAMES[firebaseUser.uid];
@@ -74,8 +63,7 @@ async function upsertUserProfile(firebaseUser: User, nameOverride?: string): Pro
     "Traveler";
   await setDoc(
     userDoc(firebaseUser.uid),
-    { uid: firebaseUser.uid, name, email: firebaseUser.email ?? null },
-    { merge: true },
+    { uid: firebaseUser.uid, name },
   );
 }
 
@@ -89,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (firebaseUser) => {
         if (firebaseUser) {
           setUser(toAppUser(firebaseUser));
-          void upsertUserProfile(firebaseUser);
+          upsertUserProfile(firebaseUser).catch(() => undefined);
         } else {
           setUser(null);
         }
@@ -126,22 +114,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await sendPasswordResetEmail(auth, email.trim());
   }
 
-  async function continueAsDemoUser(uid: string): Promise<void> {
-    try {
-      await signInWithEmailAndPassword(auth, demoEmail(uid), DEMO_AUTH_PASSWORD);
-    } catch (err) {
-      const code = (err as AuthError)?.code;
-      if (code === "auth/user-not-found" || code === "auth/invalid-credential") {
-        throw new Error(
-          `Demo member "${uid}" isn't provisioned yet. Run \`npm run seed:auth\` (with the emulator running) and try again.`,
-        );
-      }
-      throw new Error(
-        "Could not reach the Firebase Auth emulator. Run `firebase emulators:start` (see SEED.md) and try again.",
-      );
-    }
-  }
-
   async function signOut(): Promise<void> {
     await firebaseSignOut(auth);
   }
@@ -155,7 +127,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signInWithEmail,
         signUpWithEmail,
         resetPassword,
-        continueAsDemoUser,
         signOut,
       }}
     >

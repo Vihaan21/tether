@@ -10,6 +10,8 @@ export interface LlmProvider {
   extractPreferences(input: {
     message: string;
     existingPreferences: TripPreference[];
+    /** Turns "$300 for the weekend" into a daily amount. */
+    tripDays?: number;
   }): Promise<ExtractedIntent>;
 
   generateCommentary?(input: {

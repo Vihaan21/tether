@@ -1,4 +1,70 @@
-# Tether — Progress Summary & Cursor Handoff
+# Tether build log
+
+## December 2026 rebuild
+
+Read this first. Everything below it is the original hackathon log and describes
+screens and files that have since been replaced.
+
+**Interface.** `src/components` and `src/routes` were rebuilt. A day is drawn as a
+transit line (`plan/DayLine.tsx`), and a connection that can't be made breaks it.
+Chat, plan and decisions sit side by side on desktop and become tabs on a phone.
+The final itinerary is a printable sheet with a calendar export.
+
+**Demo without setup.** `/trip/demo` runs in the browser (`src/lib/sandbox`). It
+imports the same pure modules the Cloud Functions use, keeps state in
+localStorage, and syncs between tabs.
+
+**API fixes.**
+
+- Google Routes rejected past departure times, so any trip whose dates had passed
+  silently used sample routes. Times are now moved to a valid week or left out.
+- The default Grok model had been retired. The default is now
+  `grok-4.20-0309-non-reasoning`, and a failed or malformed reply falls back to the
+  built-in extractor.
+- Every provider call has an 8 second limit and one retry.
+- Google place types are mapped to Tether's categories, and opening hours count.
+- An unknown destination no longer becomes New York.
+- Times use the destination's time zone on the server and in the client
+  (`src/lib/wallClock.ts`).
+- Moving a stop clears conflicts and suggestions that no longer apply.
+- A settled transport vote now changes the leg it was about.
+
+**Bugs found while testing.**
+
+- The "Your trips" list was always denied by `firestore.rules`. The rule used
+  `get()` on the trip's own path, which a list query can't satisfy.
+- The budget compared a whole trip's cost to a per-day limit.
+- User profiles stored email addresses that any signed-in user could read.
+
+**Recommendations.** Scenario tests were written first and 40 of 56 failed.
+`services/analysis/placeFit.ts` now holds one set of rules for gap filling, the
+nearby list and sunset stops.
+
+- A confirmed daily budget had no effect on real trips. Nothing copied it from the
+  preference to the trip. It now applies, and gap filling uses what's left that day.
+- "Limited walking", "no nightlife" and ride price caps were heard but ignored.
+- Onboarding answers such as "outdoors" didn't affect scores.
+- Offers and nearby places didn't change when a preference was confirmed
+  (`onPreferenceChanged` does this now).
+- "No museums" was heard as liking museums, and "$200 a night" as a daily budget.
+- Sunset times are calculated for the actual place instead of a New York curve.
+
+**Production map.** Bundling MapLibre's worker broke it, so built sites showed an
+empty map while `npm run dev` looked fine. The worker now ships unmodified.
+
+**Limits.** Gluten-free, halal and kosher can't be checked with the data available,
+so food suggestions say to check. Unknown opening hours use typical hours for that
+kind of place. The local emulator runs triggers one at a time and reloads them after
+any edit in `functions/`, so the first actions after an edit can take 20 seconds.
+
+**Map.** Mapbox was replaced by MapLibre with OpenFreeMap tiles, which need no key.
+
+**Not verified.** The Grok, Google and Mapbox calls have automated tests against
+stubbed responses. They have not been run with live keys.
+
+---
+
+# Original hackathon log
 
 **Purpose of this document:** a complete, in-depth account of what has been built and
 verified so far, so work can continue in Cursor (or any other environment) without
@@ -1202,4 +1268,38 @@ Added a real user path:
 Verified: created `vihaan@tether.test`, joined `nyc-weekend`, trip room
 loaded with chat/poll/timeline.
 
+---
 
+## Ease-of-use pass (Dec 29, 2026)
+
+Works the same in the demo and on real trips.
+
+- Stops can be removed and put back, and their length can be changed. A
+  removed stop keeps its record with status `rejected`, which
+  `firestore.rules` now lets members set. Tether never suggests it again.
+- Move, remove, skip, hide, remove a preference and "Start over" offer Undo.
+- The alternatives under a suggestion can be picked (`chosenPlaceId`).
+- An offer withdrawn because the plan changed can return. One that a person
+  skipped can't.
+- "Add" on a nearby place picks a day and time with room, travel time and
+  likely opening hours (`bestSlot` in `src/lib/plan.ts`).
+- Chat shows example messages until someone writes their first one.
+
+## Planning pass (Dec 29, 2026)
+
+- **Drafting.** `draftTrip` proposes, applies and undoes a plan for the empty
+  days. The server saves what it proposed, so applying writes exactly what was
+  shown. One stop per draft triggers the re-check, not all of them.
+- **Swapping.** `swapStop` offers up to three places for a stop's slot. The
+  client sends only a place id and the server looks it up and checks it again.
+  `swappedFrom` keeps the old place for Undo.
+- **Budget.** Over budget is now an item in Decisions, with the one swap that
+  helps most. "$300 for the whole weekend" is divided by the trip's days.
+- **Votes.** An open vote about a ride is hidden once either end of that ride is
+  removed, moved or swapped, and returns if that's undone (`livePolls`).
+- **Preferences without chat.** The preferences dialog opens from the budget or
+  from "Add or change" and includes a daily budget.
+- **Long trips.** Trips of three or more days have buttons to jump to a day.
+- **Itinerary.** It copies as text, and stop names link to Google Maps.
+- Sample places outside New York stay in one spot per trip. They used to move
+  with each search, so the same name could appear twice.

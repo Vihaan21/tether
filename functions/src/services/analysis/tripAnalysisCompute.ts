@@ -25,6 +25,7 @@ export function computeBudget(
   settings: TripSettings,
   memberCount: number,
   polls: TripPoll[] = [],
+  dayCount = 1,
 ): TripAnalysis["budget"] {
   const activeStops = stops.filter((s) => s.status !== "rejected");
   const estimatedPerPerson = activeStops.reduce((sum, s) => {
@@ -33,7 +34,9 @@ export function computeBudget(
     return sum + stopCost + transportCost;
   }, 0);
 
-  const targetPerPerson = settings.budgetPerPerson ?? null;
+  // The cap people state is per day ("under $120 a day"); the plan total covers every day.
+  const targetPerPerson =
+    settings.budgetPerPerson == null ? null : settings.budgetPerPerson * Math.max(dayCount, 1);
   let status: TripAnalysis["budget"]["status"] = "unknown";
   if (targetPerPerson != null && targetPerPerson > 0) {
     const ratio = estimatedPerPerson / targetPerPerson;

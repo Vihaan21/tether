@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { isSandboxTrip } from "../lib/sandbox/store";
+import { useSandboxState } from "../lib/sandbox/hooks";
 import { onSnapshot } from "firebase/firestore";
 import { pollVotesCol } from "../lib/firestore";
 import type { PollVote } from "../types/trip";
@@ -13,8 +15,10 @@ export function useTripPollVotes(tripId: string | undefined, pollId: string | un
   const [votes, setVotes] = useState<PollVote[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const sandbox = useSandboxState(isSandboxTrip(tripId));
+
   useEffect(() => {
-    if (!tripId || !pollId) return;
+    if (!tripId || !pollId || isSandboxTrip(tripId)) return;
 
     setLoading(true);
     const unsubscribe = onSnapshot(
@@ -28,5 +32,6 @@ export function useTripPollVotes(tripId: string | undefined, pollId: string | un
     return () => unsubscribe();
   }, [tripId, pollId]);
 
+  if (sandbox) return { votes: (pollId && sandbox.pollVotes[pollId]) || [], loading: false };
   return { votes, loading };
 }

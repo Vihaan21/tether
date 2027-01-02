@@ -1,60 +1,35 @@
-/**
- * Destination geocoding — turns a trip's free-text `destination` into a
- * lat/lng center for the nearby-suggestions pipeline (suggestionsAnalysis.ts).
- *
- * Uses the Google Geocoding API with the same GOOGLE_MAPS_API_KEY as
- * googlePlacesProvider.ts. Matches this codebase's "never depend on a live
- * external API succeeding" rule (CLAUDE.md / SPEC.md Section 18): when
- * USE_MOCK_PROVIDERS is on, the key is missing, or the request fails for
- * any reason, this falls back to a fixed demo-safe center (the same NYC
- * cluster mockPlacesProvider's candidates live in) rather than throwing —
- * a failed/unconfigured geocode must never block trip creation or leave
- * the suggestions pipeline permanently stuck.
- */
-import { logger } from "firebase-functions/v2";
 import { config } from "../../config";
-
-const GEOCODE_ENDPOINT = "https://maps.googleapis.com/maps/api/geocode/json";
-
-const MOCK_CENTER = { lat: 40.7128, lng: -74.006 };
+import { fetchJson } from "../../utils/http";
 
 type GeocodeResult = { lat: number; lng: number };
-
-export async function geocodeDestination(destination: string): Promise<GeocodeResult> {
-  if (config.useMockProviders || !config.googleMapsApiKey) {
-    return MOCK_CENTER;
-  }
-
+const CITIES: Record<string, [number, number]> = {
+  "new york": [40.7128, -74.006], "los angeles": [34.0522, -118.2437],
+  chicago: [41.8781, -87.6298], "san francisco": [37.7749, -122.4194],
+  seattle: [47.6062, -122.3321], boston: [42.3601, -71.0589],
+  "washington dc": [38.9072, -77.0369], miami: [25.7617, -80.1918],
+  denver: [39.7392, -104.9903], austin: [30.2672, -97.7431],
+  pittsburgh: [40.4406, -79.9959], philadelphia: [39.9526, -75.1652],
+  london: [51.5074, -0.1278], paris: [48.8566, 2.3522],
+  rome: [41.9028, 12.4964], barcelona: [41.3874, 2.1686],
+  tokyo: [35.6762, 139.6503], singapore: [1.3521, 103.8198],
+  sydney: [-33.8688, 151.2093], toronto: [43.6532, -79.3832],
+};
+export function mockGeocodeDestination(destination: string): GeocodeResult | null {
+  let name = destination.toLowerCase().trim().replace(/[.]/g, "").replace(/\s+/g, " ");
+  if (/^(nyc|new york(?: city)?)(?:,? (?:ny|new york|usa|us|united states))*$/.test(name)) name = "new york";
+  const center = CITIES[name] ?? CITIES[name.split(",")[0].trim()];
+  return center ? { lat: center[0], lng: center[1] } : null;
+}
+export async function geocodeDestination(destination: string): Promise<GeocodeResult | null> {
+  if (config.useMockProviders || !config.googleMapsApiKey) return mockGeocodeDestination(destination);
   try {
-    const url = `${GEOCODE_ENDPOINT}?address=${encodeURIComponent(destination)}&key=${config.googleMapsApiKey}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      logger.warn("geocodeDestination: non-OK response, falling back to mock center", {
-        destination,
-        status: res.status,
-      });
-      return MOCK_CENTER;
-    }
-
-    const json = (await res.json()) as {
-      status: string;
-      results?: Array<{ geometry?: { location?: { lat: number; lng: number } } }>;
-    };
+    const json = await fetchJson<{ status: string; results?: Array<{ geometry?: { location?: GeocodeResult } }> }>(
+      `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(destination)}&key=${config.googleMapsApiKey}`,
+    );
     const location = json.results?.[0]?.geometry?.location;
-    if (json.status !== "OK" || !location) {
-      logger.warn("geocodeDestination: no result, falling back to mock center", {
-        destination,
-        status: json.status,
-      });
-      return MOCK_CENTER;
-    }
-
+    if (json.status !== "OK" || !location || !Number.isFinite(location.lat) || !Number.isFinite(location.lng)) return null;
     return { lat: location.lat, lng: location.lng };
-  } catch (err) {
-    logger.error("geocodeDestination: request failed, falling back to mock center", {
-      destination,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return MOCK_CENTER;
+  } catch {
+    return null;
   }
 }

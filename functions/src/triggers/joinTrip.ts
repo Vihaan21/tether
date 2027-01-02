@@ -26,26 +26,14 @@ export const joinTrip = onCall(async (request) => {
 
   // Exact document id only — no prefix match, no listing, no fuzzy join.
   const ref = db().collection("trips").doc(tripId);
-  const snap = await ref.get();
-  if (!snap.exists) {
-    throw new HttpsError(
-      "not-found",
-      "Couldn't join that trip. Check the id and try again.",
-    );
-  }
-
-  const members = (snap.data()?.members as string[] | undefined) ?? [];
-  if (members.includes(request.auth.uid)) {
-    return { tripId, alreadyMember: true };
-  }
-  if (members.length >= MAX_MEMBERS) {
-    throw new HttpsError("failed-precondition", "This trip is full (6 travelers).");
-  }
-
-  await ref.update({
-    members: FieldValue.arrayUnion(request.auth.uid),
-    updatedAt: FieldValue.serverTimestamp(),
+  const uid = request.auth.uid;
+  return db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError("not-found", "Couldn't join that trip. Check the id and try again.");
+    const members = (snap.data()?.members as string[] | undefined) ?? [];
+    if (members.includes(uid)) return { tripId, alreadyMember: true };
+    if (members.length >= MAX_MEMBERS) throw new HttpsError("failed-precondition", "This trip is full (6 travelers).");
+    tx.update(ref, { members: FieldValue.arrayUnion(uid), updatedAt: FieldValue.serverTimestamp() });
+    return { tripId, alreadyMember: false };
   });
-
-  return { tripId, alreadyMember: false };
 });

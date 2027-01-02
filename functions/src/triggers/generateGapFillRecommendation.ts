@@ -1,3 +1,5 @@
+import { mapToStopCategory } from "../services/analysis/suggestionScoring";
+import { DEFAULT_TIME_ZONE } from "../utils/dateTime";
 /**
  * generateGapFillRecommendation — docs/SPEC.md Section 12.3.
  *
@@ -23,6 +25,8 @@ import { db, postAgentMessage, bumpPlanVersion } from "../utils/firestoreHelpers
 import { recommendationAcceptedMessage } from "../services/commentary/thirdFriendMessages";
 import { withOptionalGrokCommentary } from "../services/commentary/grokCommentary";
 import { getQualityScore, getPreferenceFitScore } from "../utils/scoring";
+import { config } from "../config";
+import { dailyBudget, slotInGap } from "../services/analysis/placeFit";
 import { SUNSET_STOP_MINUTES } from "../services/analysis/sunsetAnalysis";
 import type { TripPreference, TripStop } from "../types/tripTypes";
 
@@ -52,8 +56,11 @@ export const onRecommendationAccepted = onDocumentUpdated(
     const existingStop = await stopRef.get();
     if (existingStop.exists) return; // already created — nothing to do
 
-    const rec = after.recommendation as Record<string, unknown> | undefined;
-    if (!rec) return;
+    const offer = after.recommendation as Record<string, unknown> | undefined;
+    if (!offer) return;
+    // They may have taken one of the alternatives instead.
+    const alternative = (offer.alternatives as Array<Record<string, unknown>> | undefined)?.find((a) => a.placeId === after.chosenPlaceId && a.lat != null);
+    const rec = alternative ?? offer;
 
     const relatedStopIds = (after.relatedStopIds as string[] | undefined) ?? [];
     if (relatedStopIds.length < 2) return;
@@ -68,7 +75,7 @@ export const onRecommendationAccepted = onDocumentUpdated(
     const prev = prevSnap.data();
     const next = nextSnap.data();
     const confirmedPreferences = prefsSnap.docs.map((d) => ({ ...(d.data() as TripPreference), id: d.id }));
-    const budgetPerPerson = tripSnap.data()?.settings?.budgetPerPerson ?? null;
+    const budgetPerPerson = dailyBudget(tripSnap.data()?.settings, confirmedPreferences);
     if (!prev || !next) {
       logger.warn("onRecommendationAccepted: related stops missing", { tripId, recommendationId });
       return;
@@ -77,18 +84,25 @@ export const onRecommendationAccepted = onDocumentUpdated(
     const prevEnd = toJsDate(prev.endTime) ?? new Date();
     const nextStart = toJsDate(next.startTime) ?? new Date();
     const detourMinutes = Number(rec.detourMinutes ?? 0);
-    const startTime = new Date(prevEnd.getTime() + detourMinutes * 60000);
-    // Give the new stop a conservative default slot, capped so it never
-    // overruns the next stop's start time. Sunset suggestions (SPEC.md
-    // Section 27.1: "Recommend a 15-30 minute stop") get a deliberately
-    // shorter slot than a general gap-fill activity — see
-    // sunsetAnalysis.ts's SUNSET_STOP_MINUTES, which this must match so
-    // the accepted stop's duration matches what was actually fit-checked
-    // against the available gap when the recommendation was created.
-    const stopDurationMinutes = after.type === "sunset" ? SUNSET_STOP_MINUTES : 45;
-    const maxEnd = new Date(nextStart.getTime());
-    const desiredEnd = new Date(startTime.getTime() + stopDurationMinutes * 60000);
-    const endTime = desiredEnd.getTime() < maxEnd.getTime() ? desiredEnd : maxEnd;
+    // Sunset stops are short and timed for the sunset itself; others use the visit length the gap was checked for.
+    const sunset = after.type === "sunset" && typeof rec.sunsetAt === "string" ? new Date(rec.sunsetAt) : null;
+    const slot = {
+      prevEnd,
+      nextStart,
+      toMinutes: Number(rec.toMinutes ?? Math.ceil(detourMinutes / 2)),
+      fromMinutes: Number(rec.fromMinutes ?? Math.ceil(detourMinutes / 2)),
+      visitMinutes: after.type === "sunset" ? SUNSET_STOP_MINUTES : Number(rec.visitMinutes ?? 45),
+      bufferMinutes: config.defaultTransitionBufferMinutes,
+    };
+    let { startTime, endTime } = slotInGap(slot);
+    if (sunset) {
+      const latest = nextStart.getTime() - (slot.fromMinutes + slot.bufferMinutes + slot.visitMinutes) * 60000;
+      const ideal = Math.min(sunset.getTime() - 15 * 60000, latest);
+      if (ideal > startTime.getTime()) {
+        startTime = new Date(ideal);
+        endTime = new Date(ideal + slot.visitMinutes * 60000);
+      }
+    }
 
     const rating = rec.rating != null ? Number(rec.rating) : null;
     const reviewCount = rec.reviewCount != null ? Number(rec.reviewCount) : null;
@@ -108,38 +122,33 @@ export const onRecommendationAccepted = onDocumentUpdated(
       estimatedCostPerPerson: rec.costPerPerson != null ? Number(rec.costPerPerson) : null,
       budgetPerPerson,
       startTime,
+      timeZone: tripSnap.data()?.timeZone ?? DEFAULT_TIME_ZONE,
     });
     const qualityScore = getQualityScore({ rating, reviewCount, preferenceFit });
 
     const newStop: Omit<TripStop, "id"> = {
       placeId: String(rec.placeId ?? recommendationId),
       name: String(rec.name ?? "Recommended stop"),
-      category: (rec.category as TripStop["category"]) ?? "suggestion",
+      category: mapToStopCategory([category]),
+      kinds: (rec.kinds as string[] | undefined) ?? [category],
       lat: rec.lat != null ? Number(rec.lat) : prev.lat,
       lng: rec.lng != null ? Number(rec.lng) : prev.lng,
       day: prev.day,
       startTime,
       endTime,
       estimatedCostPerPerson: rec.costPerPerson != null ? Number(rec.costPerPerson) : null,
-      transportFromPrevious: {
-        mode: "walk",
-        label: `Short walk from ${prev.name}`,
-        durationMinutes: Math.round(detourMinutes / 2),
-        estimatedCostPerPerson: 0,
-        reliability: "high",
-        scenic: false,
-      },
+      transportFromPrevious: null, // worked out by checkNeighborConflicts as soon as this is saved
       quality: {
-        provider: "mock",
+        provider: rec.providerAttribution === "Google Places" ? "google" : "mock",
         rating,
         reviewCount,
         reviewConfidence: null,
         qualityScore,
         priceLevel: null,
-        providerAttribution: "Mock Places Data",
-        providerUrl: null,
+        providerAttribution: typeof rec.providerAttribution === "string" ? rec.providerAttribution : null,
+        providerUrl: typeof rec.providerUrl === "string" ? rec.providerUrl : null,
       },
-      fitReasons: (after.explanation as string[] | undefined) ?? [],
+      fitReasons: alternative ? ((alternative.reasons as string[] | undefined) ?? []) : ((after.explanation as string[] | undefined) ?? []).slice(1),
       status: "proposed",
       createdBy: "thirdFriend",
       planVersion: (after.planVersion as number | undefined) ?? 1,
@@ -147,6 +156,8 @@ export const onRecommendationAccepted = onDocumentUpdated(
       updatedAt: FieldValue.serverTimestamp() as unknown as Date,
     };
 
+    // The onward hop starts somewhere new: let it be walked again if it's now close.
+    if (next.transportFromPrevious?.mode === "transit") await nextSnap.ref.update({ transportFromPrevious: null });
     await stopRef.set(newStop);
     await bumpPlanVersion(tripId);
     await postAgentMessage(

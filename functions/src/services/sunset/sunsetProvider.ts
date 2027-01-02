@@ -11,5 +11,5 @@
 export interface SunsetProvider {
   /** Returns the local sunset time for the given coordinates on the given
    * calendar day, or null if it can't be determined. */
-  getSunset(lat: number, lng: number, date: Date): Promise<Date | null>;
+  getSunset(lat: number, lng: number, date: Date, timeZone?: string): Promise<Date | null>;
 }

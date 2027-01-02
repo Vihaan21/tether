@@ -1,32 +1,40 @@
 import type { Config } from "tailwindcss";
 
-// Dark blue/white design system — see docs/SPEC.md Section 11.
+// Tokens live in src/styles/globals.css (docs/SPEC.md Section 11). They are
+// stored as RGB channels so opacity modifiers like bg-primary/20 work.
+const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        bg: "var(--bg)",
-        surface: "var(--surface)",
-        "surface-hover": "var(--surface-hover)",
-        "surface-elevated": "var(--surface-elevated)",
-        border: "var(--border)",
-        "text-primary": "var(--text-primary)",
-        "text-secondary": "var(--text-secondary)",
-        "text-muted": "var(--text-muted)",
-        primary: "var(--primary)",
-        "primary-hover": "var(--primary-hover)",
-        "primary-strong": "var(--primary-strong)",
-        "primary-soft": "var(--primary-soft)",
-        "on-primary": "var(--on-primary)",
-        success: "var(--success)",
-        warning: "var(--warning)",
-        danger: "var(--danger)",
-        "danger-soft": "var(--danger-soft)",
+        bg: token("bg"),
+        surface: token("surface"),
+        "surface-hover": token("surface-hover"),
+        "surface-elevated": token("surface-elevated"),
+        border: token("border"),
+        "text-primary": token("text-primary"),
+        "text-secondary": token("text-secondary"),
+        "text-muted": token("text-muted"),
+        primary: token("primary"),
+        "primary-hover": token("primary-hover"),
+        "primary-soft": token("primary-soft"),
+        "on-primary": token("on-primary"),
+        success: token("success"),
+        warning: token("warning"),
+        danger: token("danger"),
+        "danger-soft": token("danger-soft"),
+        paper: token("paper"),
+        ink: token("ink"),
+        "ink-soft": token("ink-soft"),
+        rule: token("rule"),
       },
-      borderRadius: {
-        card: "14px",
+      fontFamily: {
+        sans: ['"Overpass Variable"', "ui-sans-serif", "system-ui", "sans-serif"],
       },
+      borderRadius: { card: "14px" },
+      screens: { room: "1180px" },
     },
   },
   plugins: [],

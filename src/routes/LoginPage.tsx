@@ -1,318 +1,192 @@
-import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
-import { Sparkles, ShieldCheck } from "lucide-react";
-import { useAuth } from "../lib/auth";
-import { isFirebaseEmulator } from "../lib/firebase";
+import { useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "../components/ui/Button";
-import { Avatar } from "../components/ui/Avatar";
-import { DemoModeBadge } from "../components/layout/DemoModeBadge";
-import { isDemoMode } from "../lib/demoMode";
-import { DEMO_MEMBERS, DEMO_MEMBER_NAMES, DEMO_TRIP_ID } from "../data/mockTripData";
+import { Logo } from "../components/ui/Logo";
+import { useAuth } from "../lib/auth";
+import { isFirebaseConfigured } from "../lib/firebase";
 
-const inputClass =
-  "w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:border-primary focus:outline-none";
-
-type Mode = "signup" | "signin";
+type Mode = "signin" | "signup" | "reset";
+const COPY: Record<Mode, { title: string; action: string }> = {
+  signin: { title: "Sign in", action: "Sign in" },
+  signup: { title: "Create your account", action: "Create account" },
+  reset: { title: "Reset your password", action: "Send reset link" },
+};
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const {
-    user,
-    loading,
-    signInWithGoogle,
-    signInWithEmail,
-    signUpWithEmail,
-    resetPassword,
-    continueAsDemoUser,
-  } = useAuth();
-  const [mode, setMode] = useState<Mode>("signup");
+  const [params] = useSearchParams();
+  const next = params.get("next");
+  // Only ever follow links back into this app.
+  const destination = next && /^\/trip\/[\w-]+$/.test(next) ? next : "/";
+  const { user, loading, signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } = useAuth();
+  const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showMemberPicker, setShowMemberPicker] = useState(false);
-  const [memberError, setMemberError] = useState<string | null>(null);
-  const [joiningUid, setJoiningUid] = useState<string | null>(null);
-  const [showResetForm, setShowResetForm] = useState(false);
-  const [resetEmail, setResetEmail] = useState("");
-  const [resetStatus, setResetStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
-  const [resetError, setResetError] = useState<string | null>(null);
 
-  if (!loading && user) {
-    return <Navigate to="/" replace />;
-  }
+  if (!loading && user && !busy) return <Navigate to={destination} replace />;
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setFormError(null);
+  async function run(work: () => Promise<void>) {
+    setError(null);
+    setNotice(null);
     setBusy(true);
     try {
-      if (mode === "signup") {
-        if (!name.trim()) throw new Error("Add your name so friends can see who you are.");
-        if (password.length < 6) throw new Error("Password needs at least 6 characters.");
-        await signUpWithEmail({ name, email, password });
-      } else {
-        await signInWithEmail(email, password);
+      await work();
+    } catch (err) {
+      setError(explain(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void run(async () => {
+      if (mode === "reset") {
+        await resetPassword(email);
+        setNotice("If that email has an account, a reset link is on its way.");
+        return;
       }
-      navigate("/");
-    } catch (err) {
-      setFormError(friendlyAuthError(err));
-    } finally {
-      setBusy(false);
-    }
+      if (mode === "signup") await signUpWithEmail({ name, email, password });
+      else await signInWithEmail(email, password);
+      navigate(destination, { replace: true });
+    });
   }
 
-  async function handleGoogleSignIn() {
-    setFormError(null);
-    setBusy(true);
-    try {
-      await signInWithGoogle();
-      navigate("/");
-    } catch {
-      setFormError(
-        isFirebaseEmulator()
-          ? "Google popup was closed or blocked. Create an email account instead — that works fully on this local demo."
-          : "Google sign-in isn't configured for this project. Create an account with email instead.",
-      );
-    } finally {
-      setBusy(false);
-    }
+  function switchTo(to: Mode) {
+    setMode(to);
+    setError(null);
+    setNotice(null);
   }
 
-  async function handleResetPassword(e: React.FormEvent) {
-    e.preventDefault();
-    setResetError(null);
-    setResetStatus("sending");
-    try {
-      await resetPassword(resetEmail);
-      setResetStatus("sent");
-    } catch (err) {
-      setResetStatus("error");
-      setResetError(friendlyAuthError(err));
-    }
-  }
-
-  async function handlePickMember(uid: string) {
-    setMemberError(null);
-    setJoiningUid(uid);
-    try {
-      await continueAsDemoUser(uid);
-      navigate(`/trip/${DEMO_TRIP_ID}`);
-    } catch (err) {
-      setMemberError(
-        err instanceof Error
-          ? err.message
-          : "Could not join as that member. Is the Firebase emulator running?",
-      );
-    } finally {
-      setJoiningUid(null);
-    }
-  }
+  const link = "font-semibold text-primary hover:text-primary-hover";
 
   return (
-    <div className="flex h-full items-center justify-center px-4">
-      <div className="w-full max-w-md rounded-card border border-border bg-surface p-8">
-        <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-soft text-primary">
-            <Sparkles size={18} />
-          </div>
-          <span className="text-lg font-semibold text-text-primary">Tether</span>
-        </div>
-
-        <p className="mt-4 text-sm text-text-secondary">
-          Turn messy group-trip chat into one realistic, personalized, group-approved itinerary —
-          without overwhelming your friends with endless options.
-        </p>
-
-        {isDemoMode() && (
-          <div className="mt-4">
-            <DemoModeBadge />
-          </div>
-        )}
-
-        {showResetForm ? (
-          <div className="mt-6">
-            <p className="mb-3 text-sm text-text-secondary">
-              Enter your account email and we'll send a link to reset your password.
-            </p>
-            {resetStatus === "sent" ? (
-              <p className="text-sm text-text-primary">
-                If an account exists for <span className="font-medium">{resetEmail}</span>, a reset
-                link is on its way — check your inbox.
-              </p>
-            ) : (
-              <form className="flex flex-col gap-2" onSubmit={(e) => void handleResetPassword(e)}>
-                <input
-                  className={inputClass}
-                  type="email"
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="Email"
-                  autoComplete="email"
-                  required
-                  aria-label="Email"
-                />
-                <Button type="submit" disabled={resetStatus === "sending"}>
-                  {resetStatus === "sending" ? "Sending…" : "Send reset link"}
-                </Button>
-                {resetError && <p className="text-xs text-danger">{resetError}</p>}
-              </form>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setShowResetForm(false);
-                setResetStatus("idle");
-                setResetError(null);
-              }}
-              className="mt-3 text-xs text-text-muted hover:text-text-secondary"
-            >
-              Back to sign in
-            </button>
-          </div>
-        ) : !showMemberPicker ? (
-          <div className="mt-6">
-            <div className="mb-3 flex gap-2 text-sm">
-              <button
-                type="button"
-                className={mode === "signup" ? "font-medium text-primary" : "text-text-muted"}
-                onClick={() => setMode("signup")}
-              >
-                Create account
-              </button>
-              <span className="text-text-muted">·</span>
-              <button
-                type="button"
-                className={mode === "signin" ? "font-medium text-primary" : "text-text-muted"}
-                onClick={() => setMode("signin")}
-              >
-                Sign in
-              </button>
-            </div>
-
-            <form className="flex flex-col gap-2" onSubmit={(e) => void handleSubmit(e)}>
-              {mode === "signup" && (
-                <input
-                  className={inputClass}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your name"
-                  autoComplete="name"
-                  aria-label="Your name"
-                />
-              )}
-              <input
-                className={inputClass}
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email"
-                autoComplete="email"
-                required
-                aria-label="Email"
-              />
-              <input
-                className={inputClass}
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                required
-                aria-label="Password"
-              />
-              <Button type="submit" disabled={busy}>
-                {busy ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
-              </Button>
-              {mode === "signin" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResetEmail(email);
-                    setShowResetForm(true);
-                  }}
-                  className="self-start text-xs text-text-muted hover:text-text-secondary"
-                >
-                  Forgot password?
-                </button>
-              )}
-            </form>
-
-            <Button
-              className="mt-2 w-full"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void handleGoogleSignIn()}
-            >
-              Continue with Google
-            </Button>
-            {isFirebaseEmulator() && (
-              <p className="mt-2 text-xs text-text-muted">
-                Local Google sign-in opens the Auth emulator form, not a real Google page. Prefer
-                creating two email accounts in two tabs — that's the real multiplayer path.
-              </p>
-            )}
-            {formError && <p className="mt-2 text-xs text-danger">{formError}</p>}
-
-            <button
-              type="button"
-              onClick={() => setShowMemberPicker(true)}
-              className="mt-4 text-xs text-text-muted hover:text-text-secondary"
-            >
-              Judges: use a seeded demo identity
-            </button>
-          </div>
-        ) : (
-          <div className="mt-6">
-            <p className="mb-2 text-xs uppercase tracking-wide text-text-muted">
-              Join the NYC Weekend trip as
-            </p>
-            <div className="flex flex-col gap-2">
-              {Object.values(DEMO_MEMBERS).map((uid) => (
-                <button
-                  key={uid}
-                  onClick={() => void handlePickMember(uid)}
-                  disabled={joiningUid !== null}
-                  className="flex items-center gap-2.5 rounded-lg border border-border bg-surface-elevated px-3 py-2 text-left text-sm text-text-primary hover:border-primary/50 disabled:opacity-50"
-                >
-                  <Avatar name={DEMO_MEMBER_NAMES[uid]} size={26} />
-                  {DEMO_MEMBER_NAMES[uid]}
-                  {joiningUid === uid && <span className="ml-auto text-xs text-text-muted">Joining…</span>}
-                </button>
-              ))}
-            </div>
-            {memberError && <p className="mt-2 text-xs text-danger">{memberError}</p>}
-            <button
-              onClick={() => setShowMemberPicker(false)}
-              className="mt-3 text-xs text-text-muted hover:text-text-secondary"
-            >
-              Back
-            </button>
-          </div>
-        )}
-
-        <div className="mt-6 flex items-start gap-2 border-t border-border pt-4 text-xs text-text-muted">
-          <ShieldCheck size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <p>
-            When planning analysis is enabled, Tether reads messages in this trip room to identify
-            travel preferences and generate recommendations. You can review, edit, or delete what
-            Tether extracts. Tether does not use this room for unrelated tracking.
+    <main className="mx-auto flex min-h-full max-w-sm flex-col px-5 py-6">
+      <Link to="/" className="w-fit rounded-md">
+        <Logo />
+      </Link>
+      <div className="my-auto py-12">
+        <h1 className="text-3xl font-extrabold tracking-tight">{COPY[mode].title}</h1>
+        {!isFirebaseConfigured() ? (
+          <p className="mt-3 text-base text-text-secondary">
+            Accounts aren't switched on for this deployment.{" "}
+            <Link to="/trip/demo" className={link}>
+              Open the demo trip
+            </Link>{" "}
+            instead. It needs no account.
           </p>
-        </div>
+        ) : (
+          <>
+            <form className="mt-6 flex flex-col gap-4" onSubmit={submit}>
+              {mode === "signup" && (
+                <label className="text-sm text-text-secondary">
+                  Your name
+                  <input className="field mt-1" required maxLength={60} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+                </label>
+              )}
+              <label className="text-sm text-text-secondary">
+                Email
+                <input className="field mt-1" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </label>
+              {mode !== "reset" && (
+                <label className="text-sm text-text-secondary">
+                  Password
+                  <input
+                    className="field mt-1"
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </label>
+              )}
+              {error && (
+                <p role="alert" className="text-sm text-danger">
+                  {error}
+                </p>
+              )}
+              {notice && (
+                <p role="status" className="text-sm text-text-primary">
+                  {notice}
+                </p>
+              )}
+              <Button type="submit" disabled={busy}>
+                {COPY[mode].action}
+              </Button>
+            </form>
+            {mode !== "reset" && (
+              <Button
+                variant="secondary"
+                className="mt-3 w-full"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await signInWithGoogle();
+                    navigate(destination, { replace: true });
+                  })
+                }
+              >
+                Continue with Google
+              </Button>
+            )}
+            <div className="mt-6 flex flex-col items-start gap-2 text-[15px] text-text-secondary">
+              {mode === "signin" ? (
+                <>
+                  <p>
+                    New here?{" "}
+                    <button type="button" className={link} onClick={() => switchTo("signup")}>
+                      Create an account
+                    </button>
+                  </p>
+                  <button type="button" className={link} onClick={() => switchTo("reset")}>
+                    Forgot your password?
+                  </button>
+                </>
+              ) : (
+                <button type="button" className={link} onClick={() => switchTo("signin")}>
+                  Sign in with an existing account
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </div>
-    </div>
+      <p className="text-sm text-text-muted">
+        Tether reads messages in a trip room only while the group has listening switched on. Anyone in the room can turn it off.
+      </p>
+    </main>
   );
 }
 
-function friendlyAuthError(err: unknown): string {
-  const code = typeof err === "object" && err && "code" in err ? String((err as { code: string }).code) : "";
-  if (code === "auth/email-already-in-use") return "That email already has an account. Sign in instead.";
-  if (code === "auth/invalid-email") return "That email doesn't look valid.";
-  if (code === "auth/weak-password") return "Password needs at least 6 characters.";
-  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
-    return "Email or password is incorrect.";
+function explain(err: unknown): string {
+  const code = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+  switch (code) {
+    case "auth/email-already-in-use":
+      return "That email already has an account. Sign in instead.";
+    case "auth/invalid-email":
+      return "That email address doesn't look right.";
+    case "auth/weak-password":
+      return "Use at least 6 characters for your password.";
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+      return "That email and password don't match an account.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Wait a minute and try again.";
+    case "auth/popup-closed-by-user":
+    case "auth/cancelled-popup-request":
+      return "The Google window closed before you finished.";
+    case "auth/popup-blocked":
+      return "Your browser blocked the Google window. Allow pop-ups and try again.";
+    case "auth/network-request-failed":
+      return "Can't reach the sign-in service. Check your connection and try again.";
+    default:
+      return "Sign-in didn't work. Try again.";
   }
-  if (err instanceof Error && err.message) return err.message;
-  return "Could not sign in. Try again.";
 }
